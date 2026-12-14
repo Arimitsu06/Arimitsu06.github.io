@@ -171,12 +171,10 @@
     if (cap && !cap.hidden) walls.push([0, -FEATHER, W0, cap.getBoundingClientRect().top + sy - MARGIN]);
     else if (heroCanvas) walls.push([0, -FEATHER, W0, heroCanvas.getBoundingClientRect().bottom + sy]);
 
-    // Sticky labels are measured where they sit in the page, not where they're stuck
-    var sticky = [];
-    main.querySelectorAll("*").forEach(function (el) {
-      if (getComputedStyle(el).position === "sticky") { sticky.push(el); el.style.position = "static"; }
-    });
-    var blocks = new Map(), boxes = [];
+    var blocks = new Map(), boxes = [], keys = [];
+    // Text only groups with text in the same unit: a page's intro, a section's
+    // body, a year's papers. Sticky labels are left out (they frost themselves).
+    var UNIT = ".page-head, .section-body, .year-group, .section, main";
     function blockOf(el) {
       while (el && el !== document.body) {
         if (!/^inline($|-flex|-grid)/.test(getComputedStyle(el).display) || el.tagName === "LI") return el;
@@ -191,7 +189,7 @@
       });
       var range = document.createRange(), node;
       while ((node = walker.nextNode())) {
-        if (node.parentElement.closest(".sr-only")) continue;
+        if (node.parentElement.closest(".sr-only, .section-label, .year")) continue;
         range.selectNodeContents(node);
         var rects = range.getClientRects(), el = blockOf(node.parentElement), box = blocks.get(el);
         for (var i = 0; i < rects.length; i++) {
@@ -203,14 +201,14 @@
         }
       }
     });
-    sticky.forEach(function (el) { el.style.position = ""; });
-    blocks.forEach(function (box) { boxes.push(box); });
+    blocks.forEach(function (box, el) { boxes.push(box); keys.push(el.closest(UNIT)); });
     // Group blocks that sit close together (union-find), then give each group
     // one panel spanning all of it, so a section reads as a single shape
     var up = boxes.map(function (_, i) { return i; });
     function find(i) { while (up[i] !== i) i = up[i] = up[up[i]]; return i; }
     for (var i = 0; i < boxes.length; i++) {
       for (var j = i + 1; j < boxes.length; j++) {
+        if (keys[i] !== keys[j]) continue;
         var p = boxes[i], q = boxes[j];
         var overlapX = Math.min(p[2], q[2]) > Math.max(p[0], q[0]), overlapY = Math.min(p[3], q[3]) > Math.max(p[1], q[1]);
         if ((overlapX && Math.max(p[1], q[1]) - Math.min(p[3], q[3]) < JOIN_Y) ||

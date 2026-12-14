@@ -188,22 +188,21 @@ em { font-style: italic; }
   padding-block: clamp(80px, 14vh, 160px);
   border-top: 1px solid var(--line);
 }
-/* Sticky labels (home sections, research years): frosted like the top bar, so the
-   background sketch blurs as it scrolls under. The panel reaches up under the bar
-   and stops as far below the text as the bar is above it; the text still sticks
-   90px down, so while stuck the panel joins the bar. */
+/* Sticky labels (home sections, research years) carry their own frosted panel,
+   the same rounded blur + tint the background gets behind text (backdrop.js:
+   26px around the text, 32px corners), so it travels with the label as it
+   sticks under the top bar. The text sticks 90px down. */
 .section-label, .year {
   position: sticky;
-  top: 56px;
+  top: 64px;
   align-self: start;
   justify-self: start;
-  margin: -34px -12px -30px;
-  padding: 34px 12px 30px;
-  border-radius: 0 0 8px 8px;
+  margin: -26px;
+  padding: 26px;
+  border-radius: 32px;
   background: var(--nav-bg);
-  -webkit-backdrop-filter: blur(14px) saturate(1.4);
-  backdrop-filter: blur(14px) saturate(1.4);
-  transition: background-color 0.5s var(--ease);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
 }
 .section-label {
   font-family: var(--sans);
