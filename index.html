@@ -41,24 +41,13 @@ body_class: home
   </section>
 
   <section class="section wrap" id="research">
-    <div class="section-label">Research</div>
+    <div class="section-label">Selected research</div>
     <div class="section-body">
       <ol class="research-list">
         {% assign selected = site.data.research | where: "selected", true %}
         {% for r in selected %}{% include research-entry.html item=r %}{% endfor %}
       </ol>
       <a class="more" href="{{ '/research/' | relative_url }}">All research <span class="arrow">→</span></a>
-    </div>
-  </section>
-
-  <section class="section wrap" id="projects">
-    <div class="section-label">Projects</div>
-    <div class="section-body">
-      <ol class="work-list">
-        {% assign selected = site.data.projects | where: "selected", true %}
-        {% for w in selected %}{% include project-row.html item=w index=forloop.index %}{% endfor %}
-      </ol>
-      <a class="more" href="{{ '/projects/' | relative_url }}">All projects <span class="arrow">→</span></a>
     </div>
   </section>
 
