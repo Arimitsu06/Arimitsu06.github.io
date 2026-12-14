@@ -1,8 +1,12 @@
 /* ==========================================================================
    Background patterns, drawn behind the whole page and faded out around blocks
    of text. Each page picks one with `pattern:` in its front matter; any page can
-   preview another with ?pattern=pes|md|ultrasound|dendro|nn|spectra|flow|contours|lattice|halftone
+   preview another with ?pattern=cardioid|phase|rosette|flow2|pes|md|ultrasound|dendro|nn|spectra|flow|contours|lattice|halftone
    (or ?pattern=cracks, which sketch.js draws).
+     cardioid   string-art cardioids/nephroids: chords z_k -> z_(m k) on circles
+     phase      phase portrait of a rational f(z): |f| rings and arg f rays
+     rosette    closed curves sum a_k e^(i n_k t): epicycloids, spirographs
+     flow2      potential-flow streamlines past (spinning) cylinders
      pes        the real HCN/HNC potential energy surface (assets/data/hcn_pes.json)
      md         molecular dynamics: a Lennard-Jones fluid, trails, atoms, bonds
      ultrasound B-mode ultrasound fans: scan lines, depth ticks, banded speckle
@@ -662,6 +666,179 @@
         for (i = 2; i < tr.pts.length; i += 2) ctx.lineTo(tr.pts[i], tr.pts[i + 1]);
         ctx.strokeStyle = rgba(ramp(stops, tr.tint), D ? 0.8 : 0.75);
         ctx.stroke();
+      });
+    };
+  };
+
+  /* ---- complex-function patterns: cardioid, phase, rosette, flow ---- */
+
+  // Marching squares over a grid of values, for evenly spaced levels
+  // (off + k * step); a huge step gives just the level `off`. `mask`, if given,
+  // keeps only cells where it's positive. Pushes x1,y1,x2,y2,tag.
+  function march(v, cols, rows, cell, step, off, out, tag, mask) {
+    for (var r = 0; r < rows - 1; r++) for (var c = 0; c < cols - 1; c++) {
+      var i = r * cols + c, a = v[i], b = v[i + 1], d = v[i + cols], e = v[i + cols + 1];
+      if (a !== a || b !== b || d !== d || e !== e) continue;
+      if (mask && mask[i] + mask[i + 1] + mask[i + cols] + mask[i + cols + 1] <= 0) continue;
+      var lo = Math.min(a, b, d, e), hi = Math.max(a, b, d, e), x = c * cell, y = r * cell;
+      for (var m = Math.ceil((lo - off) / step); off + m * step <= hi; m++) {
+        var lv = off + m * step, p = [];
+        if ((a < lv) !== (b < lv)) p.push(x + cell * (lv - a) / (b - a), y);
+        if ((b < lv) !== (e < lv)) p.push(x + cell, y + cell * (lv - b) / (e - b));
+        if ((d < lv) !== (e < lv)) p.push(x + cell * (lv - d) / (e - d), y + cell);
+        if ((a < lv) !== (d < lv)) p.push(x, y + cell * (lv - a) / (d - a));
+        if (p.length >= 4) out.push(p[0], p[1], p[2], p[3], tag);
+        if (p.length === 8) out.push(p[4], p[5], p[6], p[7], tag);
+      }
+    }
+  }
+  function strokeSegs(ctx, segs, tag, top, bottom) {
+    ctx.beginPath();
+    for (var i = 0; i < segs.length; i += 5) {
+      if (segs[i + 4] !== tag || segs[i + 1] < top - 8 || segs[i + 1] > bottom + 8) continue;
+      ctx.moveTo(segs[i], segs[i + 1]); ctx.lineTo(segs[i + 2], segs[i + 3]);
+    }
+    ctx.stroke();
+  }
+  // Centres for scattered figures: a jittered grid, so they spread evenly
+  function scatter(W, H, rand, gap, skip) {
+    var out = [];
+    for (var y = gap * 0.4; y < H + gap * 0.3; y += gap * 0.87) {
+      for (var x = (out.length % 2) * gap * 0.5; x < W + gap * 0.5; x += gap) {
+        if (rand() < skip) continue;
+        out.push([x + (rand() - 0.5) * gap * 0.5, y + (rand() - 0.5) * gap * 0.5]);
+      }
+    }
+    return out;
+  }
+
+  // Cardioids and their cousins as string art: N points z_k = c + r e^(2 pi i k/N)
+  // on a circle, each joined to z_(m k mod N). m = 2 envelopes a cardioid, 3 a
+  // nephroid, 4 a three-cusped epicycloid... fractional m twists them.
+  PATTERNS.cardioid = function (W, H, rand) {
+    var D = dark(), figs = [];
+    var MULTS = [2, 2, 2, 3, 3, 4, 5, 2.5, 3.5, 7, 9];
+    scatter(W, H, rand, 290, 0.12).forEach(function (p) {
+      figs.push({ x: p[0], y: p[1], r: 70 + rand() * 85, n: 150 + ((rand() * 4) | 0) * 30,
+                  m: MULTS[(rand() * MULTS.length) | 0], rot: rand() * TAU, hot: rand() < 0.2 });
+    });
+    var ink = D ? [220, 215, 235] : [40, 36, 60], acc = D ? [255, 140, 60] : [214, 92, 12];
+    return function (ctx, top, bottom) {
+      ctx.lineWidth = 0.6;
+      figs.forEach(function (f) {
+        if (f.y + f.r < top || f.y - f.r > bottom) return;
+        var col = f.hot ? acc : ink;
+        ctx.strokeStyle = rgba(col, f.hot ? (D ? 0.3 : 0.26) : (D ? 0.2 : 0.17));
+        ctx.beginPath();
+        for (var k = 0; k < f.n; k++) {
+          var a = f.rot + TAU * k / f.n, b = f.rot + TAU * ((k * f.m) % f.n) / f.n;
+          ctx.moveTo(f.x + f.r * Math.cos(a), f.y + f.r * Math.sin(a));
+          ctx.lineTo(f.x + f.r * Math.cos(b), f.y + f.r * Math.sin(b));
+        }
+        ctx.stroke();
+        ctx.strokeStyle = rgba(col, D ? 0.4 : 0.35);
+        ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, TAU); ctx.stroke();
+      });
+    };
+  };
+
+  // Phase portrait of a rational function f(z) = prod (z - a_j) / prod (z - b_j):
+  // rings where |f| is constant (orange) and rays where arg f is constant (teal),
+  // a conformal net that meets at right angles, knotting at every zero and pole
+  PATTERNS.phase = function (W, H, rand) {
+    var D = dark(), CELL = 6, cols = Math.ceil(W / CELL) + 1, rows = Math.ceil(H / CELL) + 1;
+    var zs = scatter(W, H, rand, 340, 0.1).map(function (p, i) { return { x: p[0], y: p[1], pole: i % 2 === 1 }; });
+    var re = new Float32Array(cols * rows), im = new Float32Array(cols * rows), mod = new Float32Array(cols * rows);
+    var SC = 1 / 150;   // 150 px = 1 unit
+    for (var r = 0; r < rows; r++) for (var c = 0; c < cols; c++) {
+      var x = c * CELL, y = r * CELL, lr = 0, th = 0;
+      for (var k = 0; k < zs.length; k++) {
+        var dx = (x - zs[k].x) * SC, dy = (y - zs[k].y) * SC, d2 = dx * dx + dy * dy;
+        var w = zs[k].pole ? -1 : 1;
+        lr += w * 0.5 * Math.log(d2 + 1e-9);
+        th += w * Math.atan2(dy, dx);
+      }
+      var i = r * cols + c;
+      mod[i] = Math.max(-3.2, Math.min(3.2, lr));
+      re[i] = Math.cos(th); im[i] = Math.sin(th);
+    }
+    var segs = [];
+    march(mod, cols, rows, CELL, 0.32, 0.16, segs, 0);
+    // arg f = phi  <=>  Im(f e^(-i phi)) = 0 with Re(f e^(-i phi)) > 0
+    var g = new Float32Array(cols * rows), h = new Float32Array(cols * rows);
+    for (var a = 0; a < 12; a++) {
+      var phi = a * Math.PI / 6, cs = Math.cos(phi), sn = Math.sin(phi);
+      for (i = 0; i < g.length; i++) { g[i] = im[i] * cs - re[i] * sn; h[i] = re[i] * cs + im[i] * sn; }
+      march(g, cols, rows, CELL, 1e12, 0, segs, 1, h);
+    }
+    var acc = D ? [255, 140, 60] : [214, 92, 12], teal = D ? [79, 195, 192] : [23, 122, 125];
+    return function (ctx, top, bottom) {
+      ctx.lineCap = "round"; ctx.lineWidth = 0.75;
+      ctx.strokeStyle = rgba(acc, D ? 0.45 : 0.42); strokeSegs(ctx, segs, 0, top, bottom);
+      ctx.strokeStyle = rgba(teal, D ? 0.42 : 0.38); strokeSegs(ctx, segs, 1, top, bottom);
+    };
+  };
+
+  // Rosettes: z(t) = a1 e^(i n1 t) + a2 e^(i n2 t) + a3 e^(i n3 t) with integer
+  // frequencies, so every curve closes: epicycloids, hypocycloids, spirographs
+  PATTERNS.rosette = function (W, H, rand) {
+    var D = dark(), figs = [];
+    var cols = D ? [[255, 140, 60], [79, 195, 192], [170, 176, 220], [236, 128, 160]]
+                 : [[214, 92, 12], [23, 122, 125], [70, 84, 150], [200, 70, 110]];
+    scatter(W, H, rand, 270, 0.15).forEach(function (p) {
+      var R = 60 + rand() * 80, n2 = (rand() < 0.5 ? -1 : 1) * (3 + ((rand() * 7) | 0));
+      var n3 = n2 * (2 + ((rand() * 3) | 0)) + (n2 > 0 ? -1 : 1), a2 = 0.25 + rand() * 0.4, a3 = rand() < 0.7 ? 0 : 0.06 + rand() * 0.08;
+      var pts = [], N = 900, rot = rand() * TAU, norm = 1 + a2 + a3;
+      for (var k = 0; k <= N; k++) {
+        var t = TAU * k / N;
+        var x = Math.cos(t + rot) + a2 * Math.cos(n2 * t + rot) + a3 * Math.cos(n3 * t);
+        var y = Math.sin(t + rot) + a2 * Math.sin(n2 * t + rot) + a3 * Math.sin(n3 * t);
+        pts.push(p[0] + R * x / norm, p[1] + R * y / norm);
+      }
+      figs.push({ y: p[1], R: R, pts: pts, col: cols[(rand() * cols.length) | 0] });
+    });
+    return function (ctx, top, bottom) {
+      ctx.lineWidth = 0.9; ctx.lineJoin = "round";
+      figs.forEach(function (f) {
+        if (f.y + f.R < top || f.y - f.R > bottom) return;
+        ctx.strokeStyle = rgba(f.col, D ? 0.7 : 0.62);
+        ctx.beginPath(); ctx.moveTo(f.pts[0], f.pts[1]);
+        for (var i = 2; i < f.pts.length; i += 2) ctx.lineTo(f.pts[i], f.pts[i + 1]);
+        ctx.stroke();
+      });
+    };
+  };
+
+  // Potential flow: streamlines (Im W = const) of W(z) = U z + sum U R^2/(z - c)
+  // + sum (i G / 2 pi) log(z - c), a stream past cylinders, some of them spinning
+  PATTERNS.flow2 = function (W, H, rand) {
+    var D = dark(), CELL = 5, cols = Math.ceil(W / CELL) + 1, rows = Math.ceil(H / CELL) + 1;
+    var ang = (rand() - 0.5) * 0.5, ca = Math.cos(ang), sa = Math.sin(ang);
+    var cyl = scatter(W, H, rand, 380, 0.25).map(function (p) {
+      return { x: p[0], y: p[1], R: 22 + rand() * 38, G: rand() < 0.45 ? (rand() - 0.5) * 160 : 0 };
+    });
+    var psi = new Float32Array(cols * rows);
+    for (var r = 0; r < rows; r++) for (var c = 0; c < cols; c++) {
+      var x = c * CELL, y = r * CELL, v = -x * sa + y * ca, inside = false;
+      for (var k = 0; k < cyl.length; k++) {
+        var q = cyl[k], dx = x - q.x, dy = y - q.y, d2 = dx * dx + dy * dy;
+        if (d2 < q.R * q.R) { inside = true; break; }
+        var ry = -dx * sa + dy * ca;                 // across-stream offset
+        v -= q.R * q.R * ry / d2;
+        if (q.G) v += q.G / TAU * 0.5 * Math.log(d2 / (q.R * q.R));
+      }
+      psi[r * cols + c] = inside ? NaN : v;
+    }
+    var segs = [];
+    march(psi, cols, rows, CELL, 14, 0, segs, 0);
+    var ink = D ? [170, 176, 220] : [60, 70, 120], acc = D ? [255, 140, 60] : [214, 92, 12];
+    return function (ctx, top, bottom) {
+      ctx.lineCap = "round"; ctx.lineWidth = 0.75;
+      ctx.strokeStyle = rgba(ink, D ? 0.6 : 0.55); strokeSegs(ctx, segs, 0, top, bottom);
+      ctx.strokeStyle = rgba(acc, D ? 0.75 : 0.7); ctx.lineWidth = 1;
+      cyl.forEach(function (q) {
+        if (q.y + q.R < top || q.y - q.R > bottom) return;
+        ctx.beginPath(); ctx.arc(q.x, q.y, q.R, 0, TAU); ctx.stroke();
       });
     };
   };
