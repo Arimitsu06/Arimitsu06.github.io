@@ -158,10 +158,10 @@
   }
 
   /* ---------------- where text sits ----------------
-     Each block of text (a heading, a paragraph, a row of tags) as a rectangle,
-     plus bridges across the gaps between close neighbours, so a list reads as
-     one clean block. Stacked neighbours bridge bigger gaps than side-by-side
-     ones. Images aren't measured: they cover the pattern anyway. */
+     Each block of text (a heading, a paragraph, a row of tags) is measured,
+     blocks close to each other are grouped (stacked ones across bigger gaps
+     than side-by-side ones), and each group becomes one rectangle spanning it.
+     Images aren't measured: they cover the pattern anyway. */
   function clearRects() {
     var parts = [], walls = [];
     var sy = window.scrollY, sx = window.scrollX, W0 = document.documentElement.clientWidth;
@@ -204,19 +204,25 @@
       }
     });
     sticky.forEach(function (el) { el.style.position = ""; });
-    blocks.forEach(function (box) { boxes.push(box); parts.push(box); });
+    blocks.forEach(function (box) { boxes.push(box); });
+    // Group blocks that sit close together (union-find), then give each group
+    // one panel spanning all of it, so a section reads as a single shape
+    var up = boxes.map(function (_, i) { return i; });
+    function find(i) { while (up[i] !== i) i = up[i] = up[up[i]]; return i; }
     for (var i = 0; i < boxes.length; i++) {
       for (var j = i + 1; j < boxes.length; j++) {
         var p = boxes[i], q = boxes[j];
-        var x0 = Math.max(p[0], q[0]), x1 = Math.min(p[2], q[2]);
-        var y0 = Math.max(p[1], q[1]), y1 = Math.min(p[3], q[3]);
-        if (x1 > x0 && Math.max(p[1], q[1]) - Math.min(p[3], q[3]) < JOIN_Y) {
-          parts.push([x0, Math.min(p[3], q[3]), x1, Math.max(p[1], q[1])]);
-        } else if (y1 > y0 && Math.max(p[0], q[0]) - Math.min(p[2], q[2]) < JOIN_X) {
-          parts.push([Math.min(p[2], q[2]), y0, Math.max(p[0], q[0]), y1]);
-        }
+        var overlapX = Math.min(p[2], q[2]) > Math.max(p[0], q[0]), overlapY = Math.min(p[3], q[3]) > Math.max(p[1], q[1]);
+        if ((overlapX && Math.max(p[1], q[1]) - Math.min(p[3], q[3]) < JOIN_Y) ||
+            (overlapY && Math.max(p[0], q[0]) - Math.min(p[2], q[2]) < JOIN_X)) up[find(i)] = find(j);
       }
     }
+    var groups = {};
+    boxes.forEach(function (b, i) {
+      var g = groups[find(i)] || (groups[find(i)] = [Infinity, Infinity, -Infinity, -Infinity]);
+      g[0] = Math.min(g[0], b[0]); g[1] = Math.min(g[1], b[1]); g[2] = Math.max(g[2], b[2]); g[3] = Math.max(g[3], b[3]);
+    });
+    for (var k in groups) parts.push(groups[k]);
     return { soft: walls, hard: parts.map(function (p) { return [p[0] - MARGIN, p[1] - MARGIN, p[2] + MARGIN, p[3] + MARGIN]; }) };
   }
 
