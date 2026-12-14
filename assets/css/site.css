@@ -1,33 +1,8 @@
 /* ==========================================================================
-   Tokens — night palette here; day (the default) overrides below. Change --accent (and
-   --accent-rgb, the same color as r,g,b) to recolor everything, particles too.
+   Tokens. Change --accent (and --accent-rgb, the same color as r,g,b) to
+   recolor everything, particles too.
    ========================================================================== */
 :root {
-  --bg: #0d0c10;
-  --bg-raised: #16151b;
-  --fg: #ecebf0;
-  --fg-soft: #bab8c4;
-  --muted: #7c7a87;
-  --line: rgba(236, 235, 240, 0.12);
-  --accent: #ff6c0c;              /* Caltech orange */
-  --accent-rgb: 255, 108, 12;
-  --pulse-rgb: 79, 195, 192;      /* second highlight: teal */
-  --grain: 0.07;
-  --nav-bg: rgba(13, 12, 16, 0.62);
-  /* Background sketch: grain colors (r g b, separated by /) */
-  --sand: 166 139 255 / 166 139 255 / 120 104 210 / 226 118 140 / 96 150 230 / 204 176 128;
-
-  --serif: "Instrument Serif", "Iowan Old Style", Georgia, serif;   /* name + particles only */
-  --sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;   /* code and PDB IDs only */
-
-  --gutter: clamp(20px, 4vw, 56px);
-  --ease: cubic-bezier(0.2, 0.7, 0.1, 1);
-  color-scheme: dark;
-}
-
-/* Day is the default; the toggle switches it explicitly */
-:root[data-theme="light"] {
   --bg: #f6f4ef;
   --bg-raised: #ece9e2;
   --fg: #16141c;
@@ -36,10 +11,16 @@
   --line: rgba(22, 20, 28, 0.13);
   --accent: #c2500a;              /* Caltech orange, deepened to read as text on cream */
   --accent-rgb: 194, 80, 10;
-  --pulse-rgb: 23, 122, 125;
+  --pulse-rgb: 23, 122, 125;      /* second highlight: teal */
   --grain: 0.05;
   --nav-bg: rgba(246, 244, 239, 0.66);
-  --sand: 150 128 228 / 150 128 228 / 106 61 240 / 200 122 138 / 112 132 168 / 196 164 118;
+
+  --serif: "Instrument Serif", "Iowan Old Style", Georgia, serif;   /* name + particles only */
+  --sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;   /* code and PDB IDs only */
+
+  --gutter: clamp(20px, 4vw, 56px);
+  --ease: cubic-bezier(0.2, 0.7, 0.1, 1);
   color-scheme: light;
 }
 
@@ -110,30 +91,6 @@ em { font-style: italic; }
 }
 .topbar-nav { display: flex; align-items: center; gap: clamp(14px, 2.4vw, 32px); }
 .topbar-nav a[aria-current="page"]::after { transform: scaleX(1); }
-.theme-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  cursor: pointer;
-  font-family: var(--sans);
-  font-size: 14px;
-}
-/* Sun by day; at night the rays draw in and a shadow slides over the disc
-   to leave a crescent. Night is the default, day overrides. */
-.theme-toggle { padding: 4px; margin: -4px; }
-.sunmoon { overflow: visible; transition: transform 0.6s var(--ease); }
-.sunmoon .sun-core { transform-origin: 12px 12px; transform: scale(1.65); transition: transform 0.6s var(--ease); }
-.sunmoon .moon-shadow { transform: translate(-8px, 4px); transition: transform 0.6s var(--ease); }
-.sunmoon .sun-rays { transform-origin: 12px 12px; transform: rotate(-30deg) scale(0.4); opacity: 0; transition: transform 0.6s var(--ease), opacity 0.35s var(--ease); }
-[data-theme="light"] .sunmoon .sun-core { transform: scale(1); }
-[data-theme="light"] .sunmoon .moon-shadow { transform: translate(0, 0); }
-[data-theme="light"] .sunmoon .sun-rays { transform: none; opacity: 1; }
-.theme-toggle:hover .sunmoon { transform: rotate(-12deg); }
-[data-theme="light"] .theme-toggle:hover .sunmoon { transform: rotate(22deg); }
 .topbar-nav a, .back {
   position: relative;
   font-family: var(--sans);
@@ -212,12 +169,11 @@ em { font-style: italic; }
 .js.ready .hero-structures { opacity: 1; }
 
 /* ==========================================================================
-   Background pattern (drawn by backdrop.js / sketch.js behind the whole page)
+   Background (drawn by backdrop.js behind the whole page)
    ========================================================================== */
 .sketch { position: absolute; top: 0; left: 0; z-index: -1; pointer-events: none; overflow: hidden; }
 .sketch canvas { position: absolute; left: 0; display: block; }
 .sketch-in { animation: sketch-in 1.2s var(--ease) both; }
-.sketch-caption { position: absolute; margin: 0; translate: -50% 0; white-space: nowrap; font-size: 12px; color: var(--muted); }
 .protein-tip .tip-id { white-space: nowrap; }
 @keyframes sketch-in { from { opacity: 0; } }
 
@@ -622,7 +578,7 @@ a.row:hover .row-arrow { transform: translateX(4px); color: var(--accent); }
 .btn:hover { color: var(--fg); border-color: var(--fg-soft); transform: translateY(-1px); }
 .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 500; }
 .btn-primary:hover { color: var(--bg); border-color: var(--accent); filter: brightness(1.08); }
-[data-theme="light"] .btn-primary, [data-theme="light"] .btn-primary:hover { color: #fff; }
+.btn-primary, .btn-primary:hover { color: #fff; }
 .resume-frame {
   height: clamp(560px, 88vh, 1400px);
   border: 1px solid var(--line);

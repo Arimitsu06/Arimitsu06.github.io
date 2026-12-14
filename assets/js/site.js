@@ -18,9 +18,8 @@
 
   function cssVar(name) { return getComputedStyle(root).getPropertyValue(name).trim(); }
 
-  // Canvas colors as [r, g, b]. They ease toward the current theme's values, so
-  // a day/night switch fades along with the page background instead of snapping.
-  var palette = {}, target = {};
+  // Canvas colors as [r, g, b], read from the CSS tokens
+  var palette = {};
   function parseColor(v) {
     if (v.charAt(0) === "#") {
       if (v.length === 4) v = "#" + v[1] + v[1] + v[2] + v[2] + v[3] + v[3];
@@ -29,16 +28,10 @@
     }
     return v.split(",").map(Number);
   }
-  function readPalette(snap) {
-    target.fg = parseColor(cssVar("--fg"));
-    target.accent = parseColor(cssVar("--accent-rgb"));
-    target.pulse = parseColor(cssVar("--pulse-rgb"));
-    if (snap) for (var k in target) palette[k] = target[k].slice();
-  }
-  function stepPalette() {
-    for (var k in target) {
-      for (var i = 0; i < 3; i++) palette[k][i] += (target[k][i] - palette[k][i]) * 0.12;
-    }
+  function readPalette() {
+    palette.fg = parseColor(cssVar("--fg"));
+    palette.accent = parseColor(cssVar("--accent-rgb"));
+    palette.pulse = parseColor(cssVar("--pulse-rgb"));
   }
   function rgba(c, a) {
     return "rgba(" + Math.round(c[0]) + "," + Math.round(c[1]) + "," + Math.round(c[2]) + "," + a + ")";
@@ -562,7 +555,6 @@
 
   ParticleText.prototype.drawProtein = function () {
     var ctx = this.ctx, ps = this.particles, spx = this.spx;
-    var night = (palette.fg[0] + palette.fg[1] + palette.fg[2]) / 3 > 128;
     var TUBE = 0.36 * spx, HELIX = 0.95 * spx, RIB = 1.3 * spx, HEAD = 2.2 * spx, THICK = 0.3 * spx;
     var zMin = this.zMin, zSpan = (this.zMax - this.zMin) || 1;
     var buckets = {};
@@ -644,8 +636,8 @@
       }
     }, this);
 
-    var lights = night ? [30, 42, 54, 64, 74] : [28, 37, 46, 54, 62];
-    var sat = night ? 70 : 66;
+    var lights = [28, 37, 46, 54, 62];
+    var sat = 66;
     // Hovering a protein fades the others back
     var dimAlpha = 1 - 0.75 * (this.hoverDim || 0);
     var keys = Object.keys(buckets).sort(function (a, b) { return (+a.split("|")[0]) - (+b.split("|")[0]); });
@@ -677,7 +669,7 @@
   }
 
   function setupParticles() {
-    readPalette(true);
+    readPalette();
     document.querySelectorAll("canvas.particles").forEach(function (c) {
       var f = new ParticleText(c);
       fields.push(f);
@@ -710,17 +702,9 @@
     }, { passive: true });
 
     (function loop(t) {
-      stepPalette();
       fields.forEach(function (f) { if (f.visible) f.frame(t); });
       requestAnimationFrame(loop);
     })(performance.now());
-  }
-
-  function recolor() {
-    // With motion, the animation loop eases toward the new colors; without it,
-    // snap and redraw the static frame once
-    readPalette(reduceMotion);
-    if (reduceMotion) fields.forEach(function (f) { f.frame(0); });
   }
 
   /* ------------------------------------------------------------------------
@@ -762,25 +746,6 @@
       tip.classList.toggle("show", !!info);
       hero.style.cursor = info ? "pointer" : "";
     };
-  }
-
-  /* ------------------------------------------------------------------------
-     Day / night toggle (initial theme is set inline in <head>)
-  ------------------------------------------------------------------------ */
-  var toggle = document.querySelector(".theme-toggle");
-  var label = toggle && toggle.querySelector(".theme-label");
-  function syncLabel() {
-    if (label) label.textContent = root.getAttribute("data-theme") === "light" ? "Day" : "Night";
-  }
-  syncLabel();
-  if (toggle) {
-    toggle.addEventListener("click", function () {
-      var next = root.getAttribute("data-theme") === "light" ? "dark" : "light";
-      root.setAttribute("data-theme", next);
-      try { localStorage.setItem("theme", next); } catch (e) {}
-      syncLabel();
-      recolor();
-    });
   }
 
   var resizeTimer;
