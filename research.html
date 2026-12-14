@@ -1,21 +1,22 @@
 ---
+pattern: md
 layout: default
 title: Research
 permalink: /research/
 ---
 <main class="page wrap">
   <header class="page-head">
-    <h1 class="page-title" data-reveal>Research</h1>
-    <p class="page-intro" data-reveal>
+    <h1 class="page-title">Research</h1>
+    <p class="page-intro">
       I'm interested in developing and applying AI methods to various fields, from quantum chemistry to medical imaging and others. 
-      * indicates co-first author with equal contribution.
+      <br><span class="page-note">* indicates co-first author with equal contribution.</span>
     </p>
   </header>
 
   {% assign by_year = site.data.research | group_by: "year" | sort: "name" | reverse %}
   {% for group in by_year %}
   <section class="year-group">
-    <h2 class="year" data-reveal>{{ group.name }}</h2>
+    <h2 class="year">{{ group.name }}</h2>
     <ol class="research-list research-list-full">
       {% for r in group.items %}{% include research-entry.html item=r full=true %}{% endfor %}
     </ol>

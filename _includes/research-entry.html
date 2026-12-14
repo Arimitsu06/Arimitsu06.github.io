@@ -5,7 +5,7 @@
 {% assign byline = r.authors %}
 {% for n in names %}{% capture token %}@@{{ forloop.index }}@@{% endcapture %}{% assign byline = byline | replace: n, token %}{% endfor %}
 {% for n in names %}{% capture token %}@@{{ forloop.index }}@@{% endcapture %}{% capture me %}<span class="me">{{ n }}</span>{% endcapture %}{% assign byline = byline | replace: token, me %}{% endfor %}
-<li class="research" data-reveal{% if r.image %} data-preview="{{ r.image | prepend: '/assets/img/' | relative_url }}"{% endif %}>
+<li class="research"{% if r.image %} data-preview="{{ r.image | prepend: '/assets/img/' | relative_url }}"{% endif %}>
   <div class="research-when">{{ r.year }}</div>
   <div class="research-main">
     <h3 class="research-title">{% if r.links and r.links.size > 0 %}<a href="{{ r.links[0].url }}" target="_blank" rel="noopener">{{ r.title }}</a>{% else %}{{ r.title }}{% endif %}</h3>

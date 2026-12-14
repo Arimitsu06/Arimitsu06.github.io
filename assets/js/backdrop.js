@@ -1,0 +1,935 @@
+/* ==========================================================================
+   Background patterns, drawn behind the whole page and faded out around blocks
+   of text. Each page picks one with `pattern:` in its front matter; any page can
+   preview another with ?pattern=pes|md|ultrasound|dendro|nn|spectra|flow|contours|lattice|halftone
+   (or ?pattern=cracks, which sketch.js draws).
+     pes        a potential energy surface: contours, optimizer runs, reaction paths
+     md         molecular dynamics: a Lennard-Jones fluid, trails, atoms, bonds
+     ultrasound B-mode ultrasound fans: scan lines, depth ticks, banded speckle
+     dendro     clustering dendrograms growing in from both page edges
+     nn         neural networks: layers of nodes, weighted curved edges
+     spectra    a waterfall of stacked spectra with drifting peaks
+     flow      evenly spaced streamlines through a smooth swirling field
+     contours  topographic lines of a rolling height map
+     lattice   a wobbly honeycomb of bonds and atoms, broken into patches
+     halftone  a dot screen whose dots swell and shrink in waves
+   ========================================================================== */
+(function () {
+  var main = document.querySelector("main");
+  var root = document.documentElement;
+  var name = new URLSearchParams(location.search).get("pattern") || document.body.dataset.pattern;
+  if (!main || !name || name === "cracks") return;
+
+  var hero = document.querySelector(".hero");
+  var heroCanvas = hero && hero.querySelector("canvas.particles");
+  var STRIP = 1024;    // page is drawn on canvases this tall, px
+  var MARGIN = 26;     // clear space kept around blocks of text, px
+  var FEATHER = 28;    // how softly the pattern fades out at that edge, px
+  var JOIN_X = 140;    // text this close side by side is one block, px
+  var JOIN_Y = 180;    // text this close in the same column is one block, px
+  var TAU = Math.PI * 2;
+  var seed = (Math.random() * 4294967296) >>> 0;
+
+  var layer = document.createElement("div");
+  layer.className = "sketch";
+  layer.setAttribute("aria-hidden", "true");
+  document.body.insertBefore(layer, document.body.firstChild);
+
+  /* ---------------- helpers ---------------- */
+  function rng32(a) {
+    return function () {
+      a = (a + 0x6d2b79f5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  // Seeded 2D gradient noise, roughly -1..1
+  function makeNoise(rand) {
+    var p = new Uint16Array(512), gx = new Float32Array(256), gy = new Float32Array(256), i;
+    for (i = 0; i < 256; i++) { p[i] = i; var a = rand() * TAU; gx[i] = Math.cos(a); gy[i] = Math.sin(a); }
+    for (i = 255; i > 0; i--) { var j = (rand() * (i + 1)) | 0, t = p[i]; p[i] = p[j]; p[j] = t; }
+    for (i = 0; i < 256; i++) p[i + 256] = p[i];
+    function fade(t) { return t * t * t * (t * (t * 6 - 15) + 10); }
+    return function (x, y) {
+      var xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+      xi &= 255; yi &= 255;
+      var h00 = p[p[xi] + yi], h10 = p[p[xi + 1] + yi], h01 = p[p[xi] + yi + 1], h11 = p[p[xi + 1] + yi + 1];
+      var n00 = gx[h00] * xf + gy[h00] * yf, n10 = gx[h10] * (xf - 1) + gy[h10] * yf;
+      var n01 = gx[h01] * xf + gy[h01] * (yf - 1), n11 = gx[h11] * (xf - 1) + gy[h11] * (yf - 1);
+      var u = fade(xf), v = fade(yf);
+      return 1.4 * ((n00 + (n10 - n00) * u) + ((n01 + (n11 - n01) * u) - (n00 + (n10 - n00) * u)) * v);
+    };
+  }
+  function fbm(noise, x, y, oct) {
+    var s = 0, amp = 0.5, f = 1, norm = 0;
+    for (var o = 0; o < oct; o++) { s += amp * noise(x * f, y * f); norm += amp; amp *= 0.5; f *= 2.03; }
+    return s / norm;
+  }
+  function mix(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
+  function parseHex(v) {
+    if (v.length === 4) v = "#" + v[1] + v[1] + v[2] + v[2] + v[3] + v[3];
+    var n = parseInt(v.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  function rgba(c, a) { return "rgba(" + (c[0] | 0) + "," + (c[1] | 0) + "," + (c[2] | 0) + "," + a + ")"; }
+  function ramp(stops, t) {
+    t = Math.max(0, Math.min(1, t)) * (stops.length - 1);
+    var i = Math.min(stops.length - 2, Math.floor(t));
+    return mix(stops[i], stops[i + 1], t - i);
+  }
+  function dark() { return root.getAttribute("data-theme") === "dark"; }
+
+  /* ---------------- patterns ----------------
+     Each one gets the page size and its randomness and returns
+     draw(ctx, top, bottom), which paints whatever falls in that band. */
+  var PATTERNS = {};
+
+  // Streamlines spaced evenly through a swirling field (after Jobard & Lefer)
+  PATTERNS.flow = function (W, H, rand, noise) {
+    var SEP = 9, STEP = 2, CELL = SEP / 2, cols = Math.ceil(W / CELL), rows = Math.ceil(H / CELL);
+    var taken = new Uint8Array(cols * rows), lines = [];
+    var stops = dark() ? [[110, 150, 235], [170, 140, 255], [236, 128, 160]]
+                       : [[38, 72, 150], [106, 61, 240], [205, 80, 120]];
+    var tint = rand() * 1000;
+    function angle(x, y) { return fbm(noise, x / 420, y / 420, 3) * Math.PI * 2.2; }
+    function free(x, y, d) {
+      if (x < 0 || y < 0 || x >= W || y >= H) return false;
+      var c = (x / CELL) | 0, r = (y / CELL) | 0, k = Math.ceil(d / CELL);
+      for (var j = Math.max(0, r - k); j <= Math.min(rows - 1, r + k); j++)
+        for (var i = Math.max(0, c - k); i <= Math.min(cols - 1, c + k); i++)
+          if (taken[j * cols + i]) return false;
+      return true;
+    }
+    function trace(x, y, dir) {
+      var pts = [];
+      for (var n = 0; n < 420; n++) {
+        var a = angle(x, y);
+        x += Math.cos(a) * STEP * dir; y += Math.sin(a) * STEP * dir;
+        if (!free(x, y, SEP * 0.45)) break;
+        pts.push(x, y);
+      }
+      return pts;
+    }
+    for (var sy = SEP / 2; sy < H; sy += SEP * 2) {
+      for (var sx = SEP / 2; sx < W; sx += SEP * 2) {
+        var x = sx + (rand() - 0.5) * SEP, y = sy + (rand() - 0.5) * SEP;
+        if (!free(x, y, SEP)) continue;
+        var back = trace(x, y, -1), fwd = trace(x, y, 1), pts = [];
+        for (var b = back.length - 2; b >= 0; b -= 2) pts.push(back[b], back[b + 1]);
+        pts.push(x, y);
+        pts = pts.concat(fwd);
+        if (pts.length < 24) continue;
+        var y0 = Infinity, y1 = -Infinity;
+        for (var k = 0; k < pts.length; k += 2) {
+          taken[((pts[k + 1] / CELL) | 0) * cols + ((pts[k] / CELL) | 0)] = 1;
+          y0 = Math.min(y0, pts[k + 1]); y1 = Math.max(y1, pts[k + 1]);
+        }
+        var t = 0.5 + 0.5 * noise(x / 900 + tint, y / 900);
+        lines.push({ pts: pts, y0: y0, y1: y1, color: rgba(ramp(stops, t), dark() ? 0.5 : 0.55) });
+      }
+    }
+    return function (ctx, top, bottom) {
+      ctx.lineWidth = 0.9; ctx.lineCap = "round"; ctx.lineJoin = "round";
+      lines.forEach(function (l) {
+        if (l.y1 < top || l.y0 > bottom) return;
+        ctx.strokeStyle = l.color;
+        ctx.beginPath();
+        ctx.moveTo(l.pts[0], l.pts[1]);
+        for (var i = 2; i < l.pts.length; i += 2) ctx.lineTo(l.pts[i], l.pts[i + 1]);
+        ctx.stroke();
+      });
+    };
+  };
+
+  // A potential energy surface: wells and barriers drawn as iso-energy contours,
+  // optimizer runs sliding (with momentum) into the minima with a dot at every
+  // iterate, rings at the minima, and bead-string reaction paths over the saddle
+  // between neighbouring minima
+  PATTERNS.pes = function (W, H, rand, noise) {
+    var wells = [], n = Math.max(10, Math.round(W * H / 110000));
+    for (var i = 0; i < n; i++) {
+      var deep = rand() < 0.75, s = 90 + rand() * 150, r = 0.5 + rand() * 0.9, th = rand() * Math.PI;
+      wells.push({ x: rand() * W, y: rand() * H, a: deep ? -(0.6 + rand() * 0.6) : 0.35 + rand() * 0.4,
+                   c: Math.cos(th), s: Math.sin(th), ix: 1 / (s * s), iy: 1 / (s * s * r * r) });
+    }
+    function V(x, y) {
+      var v = 0.08 * noise(x / 300, y / 300);
+      for (var k = 0; k < wells.length; k++) {
+        var w = wells[k], dx = x - w.x, dy = y - w.y;
+        var u = dx * w.c + dy * w.s, t = -dx * w.s + dy * w.c, q = u * u * w.ix + t * t * w.iy;
+        if (q < 12) v += w.a * Math.exp(-q);
+      }
+      return v;
+    }
+    function grad(x, y) { return [(V(x + 1, y) - V(x - 1, y)) / 2, (V(x, y + 1) - V(x, y - 1)) / 2]; }
+
+    // Iso-energy contours
+    var CELL = 8, STEP = 0.075, cols = Math.ceil(W / CELL) + 1, rows = Math.ceil(H / CELL) + 1;
+    var f = new Float32Array(cols * rows), lo = Infinity;
+    for (var r0 = 0; r0 < rows; r0++) for (var c0 = 0; c0 < cols; c0++) {
+      var v0 = V(c0 * CELL, r0 * CELL); f[r0 * cols + c0] = v0; if (v0 < lo) lo = v0;
+    }
+    var segs = [];   // x1,y1,x2,y2,depth(0..1)
+    function at(a, b, va, vb, lv) { return a + (b - a) * (lv - va) / (vb - va); }
+    for (var rr = 0; rr < rows - 1; rr++) for (var cc = 0; cc < cols - 1; cc++) {
+      var a = f[rr * cols + cc], b = f[rr * cols + cc + 1], d = f[(rr + 1) * cols + cc], e = f[(rr + 1) * cols + cc + 1];
+      var x = cc * CELL, y = rr * CELL;
+      for (var m = Math.ceil(Math.min(a, b, d, e) / STEP); m * STEP <= Math.max(a, b, d, e); m++) {
+        var lv = m * STEP, p = [];
+        if (Math.abs(lv) < STEP / 2) continue;   // skip the flat "sea level"
+        if ((a < lv) !== (b < lv)) p.push(at(x, x + CELL, a, b, lv), y);
+        if ((b < lv) !== (e < lv)) p.push(x + CELL, at(y, y + CELL, b, e, lv));
+        if ((d < lv) !== (e < lv)) p.push(at(x, x + CELL, d, e, lv), y + CELL);
+        if ((a < lv) !== (d < lv)) p.push(x, at(y, y + CELL, a, d, lv));
+        var depth = Math.max(0, Math.min(1, lv / lo));
+        if (p.length >= 4) segs.push(p[0], p[1], p[2], p[3], depth);
+        if (p.length === 8) segs.push(p[4], p[5], p[6], p[7], depth);
+      }
+    }
+
+    // Optimizer runs: gradient descent with momentum from random starts
+    var runs = [], minima = [], tries = Math.round(W * H / 22000);
+    for (var k = 0; k < tries; k++) {
+      var px = rand() * W, py = rand() * H, vx = 0, vy = 0, pts = [px, py];
+      if (V(px, py) > -0.06) continue;   // start somewhere on a slope, not out on the flats
+      for (var it = 0; it < 220; it++) {
+        var g = grad(px, py);
+        vx = 0.82 * vx - 2600 * g[0]; vy = 0.82 * vy - 2600 * g[1];
+        var sp = Math.hypot(vx, vy);
+        if (sp > 14) { vx *= 14 / sp; vy *= 14 / sp; }
+        px += vx; py += vy;
+        if (px < 0 || py < 0 || px > W || py > H) break;
+        pts.push(px, py);
+        if (sp < 0.15 && it > 10) break;
+      }
+      if (pts.length < 12) continue;
+      runs.push(pts);
+      var ex = pts[pts.length - 2], ey = pts[pts.length - 1];
+      if (!minima.some(function (q) { return Math.hypot(q[0] - ex, q[1] - ey) < 30; })) minima.push([ex, ey]);
+    }
+
+    // Reaction paths: relax a string of beads between neighbouring minima
+    var paths = [];
+    minima.forEach(function (p, i) {
+      var best = null, bd = 420;
+      minima.forEach(function (q, j) {
+        if (j <= i) return;
+        var dd = Math.hypot(q[0] - p[0], q[1] - p[1]);
+        if (dd < bd && dd > 90) { bd = dd; best = q; }
+      });
+      if (!best || rand() < 0.35) return;
+      var N = 14, bx = [], by = [];
+      for (var t = 0; t <= N; t++) { bx.push(p[0] + (best[0] - p[0]) * t / N); by.push(p[1] + (best[1] - p[1]) * t / N); }
+      for (var iter = 0; iter < 80; iter++) {
+        for (t = 1; t < N; t++) {
+          var tx = bx[t + 1] - bx[t - 1], ty = by[t + 1] - by[t - 1], tl = Math.hypot(tx, ty) || 1;
+          tx /= tl; ty /= tl;
+          var g2 = grad(bx[t], by[t]), along = g2[0] * tx + g2[1] * ty;
+          bx[t] -= 900 * (g2[0] - along * tx); by[t] -= 900 * (g2[1] - along * ty);
+        }
+        // keep the beads evenly spaced along the string
+        var L = [0];
+        for (t = 1; t <= N; t++) L.push(L[t - 1] + Math.hypot(bx[t] - bx[t - 1], by[t] - by[t - 1]));
+        var nx = [bx[0]], ny = [by[0]], s = 1;
+        for (t = 1; t < N; t++) {
+          var want = L[N] * t / N;
+          while (L[s] < want) s++;
+          var u2 = (want - L[s - 1]) / ((L[s] - L[s - 1]) || 1);
+          nx.push(bx[s - 1] + (bx[s] - bx[s - 1]) * u2); ny.push(by[s - 1] + (by[s] - by[s - 1]) * u2);
+        }
+        nx.push(bx[N]); ny.push(by[N]); bx = nx; by = ny;
+      }
+      paths.push({ x: bx, y: by });
+    });
+
+    var D = dark();
+    var cHi = D ? [120, 130, 200] : [70, 84, 150], cLo = D ? [176, 150, 255] : [106, 61, 240];
+    var cRun = D ? "rgba(236,128,160,0.7)" : "rgba(205,70,110,0.65)";
+    var cMin = D ? "rgba(190,170,255,0.85)" : "rgba(106,61,240,0.75)";
+    var cPath = D ? "rgba(236,190,96,0.85)" : "rgba(200,132,30,0.8)";
+    return function (ctx, top, bottom) {
+      ctx.lineCap = "round"; ctx.lineJoin = "round";
+      // contours, in a few depth bands so deeper rings read darker
+      for (var band = 0; band < 4; band++) {
+        ctx.strokeStyle = rgba(mix(cHi, cLo, band / 3), D ? 0.3 + band * 0.1 : 0.3 + band * 0.1);
+        ctx.lineWidth = 0.7 + band * 0.12;
+        ctx.beginPath();
+        for (var i = 0; i < segs.length; i += 5) {
+          if (Math.min(3, (segs[i + 4] * 4) | 0) !== band) continue;
+          if (segs[i + 1] < top - CELL || segs[i + 1] > bottom + CELL) continue;
+          ctx.moveTo(segs[i], segs[i + 1]); ctx.lineTo(segs[i + 2], segs[i + 3]);
+        }
+        ctx.stroke();
+      }
+      // optimizer runs
+      ctx.strokeStyle = cRun; ctx.fillStyle = cRun; ctx.lineWidth = 0.8;
+      runs.forEach(function (p) {
+        ctx.beginPath(); ctx.moveTo(p[0], p[1]);
+        for (var i = 2; i < p.length; i += 2) ctx.lineTo(p[i], p[i + 1]);
+        ctx.stroke();
+        for (i = 0; i < p.length; i += 4) { ctx.beginPath(); ctx.arc(p[i], p[i + 1], 1.3, 0, TAU); ctx.fill(); }
+      });
+      // reaction paths
+      ctx.strokeStyle = cPath; ctx.fillStyle = cPath; ctx.lineWidth = 1; ctx.setLineDash([3, 4]);
+      paths.forEach(function (q) {
+        ctx.beginPath(); ctx.moveTo(q.x[0], q.y[0]);
+        for (var i = 1; i < q.x.length; i++) ctx.lineTo(q.x[i], q.y[i]);
+        ctx.stroke();
+      });
+      ctx.setLineDash([]);
+      paths.forEach(function (q) {
+        for (var i = 1; i < q.x.length - 1; i++) { ctx.beginPath(); ctx.arc(q.x[i], q.y[i], 2.1, 0, TAU); ctx.fill(); }
+      });
+      // minima
+      ctx.strokeStyle = cMin; ctx.lineWidth = 1.2;
+      minima.forEach(function (q) { ctx.beginPath(); ctx.arc(q[0], q[1], 4.5, 0, TAU); ctx.stroke(); });
+    };
+  };
+
+  // B-mode ultrasound frames: sector fans of faint scan lines with depth ticks,
+  // speckle that bands with depth, and a few bright tissue interfaces
+  PATTERNS.ultrasound = function (W, H, rand, noise) {
+    var D = dark(), fans = [], speck = [], n = Math.max(3, Math.round(W * H / 520000));
+    for (var i = 0; i < n; i++) {
+      var R = 340 + rand() * 260, half = (30 + rand() * 12) * Math.PI / 180;
+      var dir = Math.PI / 2 + (rand() - 0.5) * 0.9;   // mostly pointing down the page
+      var ax = (i % 3 + 0.5) / 3 * W + (rand() - 0.5) * W * 0.25;
+      var ay = (i + rand() * 0.6) * H / n - R * 0.35;
+      var layers = [];
+      for (var l = 0; l < 3; l++) layers.push({ r: R * (0.3 + 0.2 * l + rand() * 0.12), amp: 10 + rand() * 18, ph: rand() * 10 });
+      fans.push({ x: ax, y: ay, R: R, dir: dir, half: half, layers: layers });
+    }
+    fans.forEach(function (f) {
+      var count = Math.round(f.R * f.R * f.half / 9);
+      for (var k = 0; k < count; k++) {
+        var r = f.R * Math.sqrt(rand()), th = f.dir + (rand() * 2 - 1) * f.half;
+        var x = f.x + Math.cos(th) * r, y = f.y + Math.sin(th) * r;
+        if (x < 0 || y < 0 || x > W || y > H) continue;
+        var tissue = 0.5 + 0.5 * Math.sin(r / 26 + 3 * noise(x / 90, y / 90));
+        var edge = 0;
+        f.layers.forEach(function (L) {
+          var lr = L.r + L.amp * noise(th * 3 + L.ph, L.ph);
+          edge = Math.max(edge, Math.exp(-Math.pow((r - lr) / 6, 2)));
+        });
+        var v = (0.25 + 0.55 * tissue * rand() + 0.9 * edge) * Math.exp(-r / (f.R * 1.1)) * (1 - Math.pow(Math.abs(th - f.dir) / f.half, 6));
+        if (v < 0.12) continue;
+        speck.push(x, y, Math.min(1, v), edge > 0.5 ? 1 : 0);
+      }
+    });
+    var ink = D ? [190, 210, 225] : [44, 66, 88], glow = D ? [110, 205, 200] : [30, 120, 125];
+    return function (ctx, top, bottom) {
+      fans.forEach(function (f) {
+        if (f.y - 10 > bottom || f.y + f.R + 10 < top) return;
+        // scan lines
+        ctx.strokeStyle = rgba(ink, D ? 0.2 : 0.17); ctx.lineWidth = 0.7;
+        ctx.beginPath();
+        for (var a = -f.half; a <= f.half + 1e-6; a += f.half / 24) {
+          ctx.moveTo(f.x + Math.cos(f.dir + a) * f.R * 0.06, f.y + Math.sin(f.dir + a) * f.R * 0.06);
+          ctx.lineTo(f.x + Math.cos(f.dir + a) * f.R, f.y + Math.sin(f.dir + a) * f.R);
+        }
+        ctx.stroke();
+        // sector outline and depth arcs
+        ctx.strokeStyle = rgba(ink, D ? 0.55 : 0.5); ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.arc(f.x, f.y, f.R, f.dir - f.half, f.dir + f.half); ctx.stroke();
+        ctx.setLineDash([2, 5]);
+        for (var d = 100; d < f.R; d += 100) { ctx.beginPath(); ctx.arc(f.x, f.y, d, f.dir - f.half, f.dir + f.half); ctx.stroke(); }
+        ctx.setLineDash([]);
+        // depth ticks down one edge, like the scanner's scale
+        ctx.fillStyle = rgba(ink, 0.7);
+        var ex = Math.cos(f.dir + f.half), ey = Math.sin(f.dir + f.half);
+        for (d = 20; d < f.R; d += 20) {
+          ctx.beginPath(); ctx.arc(f.x + ex * (d) + ey * 8, f.y + ey * d - ex * 8, d % 100 === 0 ? 1.8 : 1, 0, TAU); ctx.fill();
+        }
+      });
+      // speckle
+      for (var i = 0; i < speck.length; i += 4) {
+        var y = speck[i + 1];
+        if (y < top - 2 || y > bottom + 2) continue;
+        ctx.fillStyle = rgba(speck[i + 3] ? glow : ink, Math.min(1, speck[i + 2] * (D ? 0.85 : 0.8)));
+        ctx.fillRect(speck[i] - 0.7, y - 0.5, 1.6 + speck[i + 2], 1.1);
+      }
+    };
+  };
+
+  // Molecular dynamics, for real: Langevin dynamics (atoms in an implicit
+  // solvent) of a 2D Lennard-Jones fluid with three species of slightly
+  // different size, cool enough that atoms cluster into droplets. Velocity
+  // Verlet for the forces, then solvent friction and thermal kicks (the "O" step
+  // of a VVO splitting). After it settles, the last stretch of each atom's
+  // trajectory is drawn as a trail fading toward its start; bonds join atoms
+  // sitting in each other's potential well.
+  var mdCache = null;   // the run is reused when only the theme changes
+  PATTERNS.md = function (W, H, rand, noise) {
+    var D = dark(), sim = mdCache && mdCache.W === W && mdCache.H === H ? mdCache : (mdCache = runMD(W, H, rand));
+    var parts = sim.parts, bonds = sim.bonds, STEPS = sim.STEPS;
+    var colors = D ? [[176, 150, 255], [110, 200, 196], [236, 180, 96]] : [[106, 61, 240], [30, 120, 125], [204, 130, 30]];
+    var cBond = D ? "rgba(220,215,235,0.35)" : "rgba(40,36,60,0.3)";
+    return function (ctx, top, bottom) {
+      ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.lineWidth = 1;
+      parts.forEach(function (p) {
+        if (p.y < top - 300 || p.y > bottom + 300) return;
+        var col = colors[p.s], seg = Math.max(1, Math.floor(STEPS / 3));
+        // trail in three pieces, fading out toward its start
+        for (var part = 0; part < 3; part++) {
+          ctx.strokeStyle = rgba(col, (D ? 0.18 : 0.16) + part * 0.2);
+          ctx.beginPath();
+          var a = part * seg * 2, b = part === 2 ? p.pts.length - 2 : Math.min(p.pts.length - 2, (part + 1) * seg * 2);
+          ctx.moveTo(p.pts[a], p.pts[a + 1]);
+          for (var i = a + 2; i <= b; i += 2) ctx.lineTo(p.pts[i], p.pts[i + 1]);
+          ctx.stroke();
+        }
+      });
+      ctx.strokeStyle = cBond; ctx.lineWidth = 1; ctx.beginPath();
+      for (var i = 0; i < bonds.length; i += 2) {
+        var p = bonds[i], q = bonds[i + 1];
+        if (Math.max(p.y, q.y) < top - 10 || Math.min(p.y, q.y) > bottom + 10) continue;
+        ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y);
+      }
+      ctx.stroke();
+      parts.forEach(function (p) {
+        if (p.y < top - 6 || p.y > bottom + 6) return;
+        ctx.fillStyle = rgba(colors[p.s], D ? 0.85 : 0.8);
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, TAU); ctx.fill();
+      });
+    };
+  };
+  function runMD(W, H, rand) {
+    var S = 10;                       // 1 sigma = 10 px
+    var Lx = W / S, Ly = H / S, RC = 2.5, RC2 = RC * RC, DT = 0.01, T0 = 0.4, GAMMA = 0.8;
+    var EQUIL = 250, RECORD = 800, EVERY = 8;
+    var SIG = [1, 0.85, 1.15];
+    var x = [], y = [], sp = [];
+    var taken = {};
+    function add(px, py, s) {
+      if (px < 0.6 || py < 0.6 || px > Lx - 0.6 || py > Ly - 0.6) return;
+      var key = Math.round(px / 0.9) + "," + Math.round(py / 0.9);
+      if (taken[key]) return;
+      taken[key] = 1;
+      x.push(px); y.push(py); sp.push(s);
+    }
+    function species() { var r = rand(); return r < 0.55 ? 0 : r < 0.8 ? 1 : 2; }
+    // liquid droplets: little patches of triangular lattice
+    var drops = Math.max(3, Math.round(W * H / 200000));
+    for (var d = 0; d < drops; d++) {
+      var cx = rand() * Lx, cy = rand() * Ly, R = 1.3 + rand() * 1.4;
+      for (var j = -4; j <= 4; j++) for (var i = -4; i <= 4; i++) {
+        var px = cx + (i + j / 2) * 1.12, py = cy + j * 0.97;
+        if (Math.hypot(px - cx, py - cy) <= R) add(px, py, species());
+      }
+    }
+    // dilute gas everywhere else
+    var gas = Math.round(W * H / 12000);
+    for (var g = 0; g < gas; g++) add(rand() * Lx, rand() * Ly, species());
+
+    var n = x.length, vx = new Float64Array(n), vy = new Float64Array(n);
+    var fx = new Float64Array(n), fy = new Float64Array(n), mx = 0, my = 0;
+    for (i = 0; i < n; i++) {   // Maxwell-Boltzmann start, no net momentum
+      var u = Math.max(1e-9, rand()), v = rand(), m = Math.sqrt(-2 * Math.log(u) * T0);
+      vx[i] = m * Math.cos(TAU * v); vy[i] = m * Math.sin(TAU * v); mx += vx[i]; my += vy[i];
+    }
+    for (i = 0; i < n; i++) { vx[i] -= mx / n; vy[i] -= my / n; }
+
+    // cell list for the cutoff
+    var cols = Math.max(1, Math.floor(Lx / RC)), rows = Math.max(1, Math.floor(Ly / RC));
+    var head = new Int32Array(cols * rows), next = new Int32Array(n);
+    function forces() {
+      fx.fill(0); fy.fill(0); head.fill(-1);
+      for (var i = 0; i < n; i++) {
+        var c = Math.min(cols - 1, Math.max(0, (x[i] / Lx * cols) | 0));
+        var r = Math.min(rows - 1, Math.max(0, (y[i] / Ly * rows) | 0));
+        var k = r * cols + c; next[i] = head[k]; head[k] = i;
+      }
+      for (var r0 = 0; r0 < rows; r0++) for (var c0 = 0; c0 < cols; c0++) {
+        for (var a = head[r0 * cols + c0]; a !== -1; a = next[a]) {
+          for (var dr = -1; dr <= 1; dr++) for (var dc = -1; dc <= 1; dc++) {
+            var r1 = r0 + dr, c1 = c0 + dc;
+            if (r1 < 0 || c1 < 0 || r1 >= rows || c1 >= cols) continue;
+            for (var b = head[r1 * cols + c1]; b !== -1; b = next[b]) {
+              if (b <= a) continue;
+              var dx = x[a] - x[b], dy = y[a] - y[b], r2 = dx * dx + dy * dy;
+              if (r2 >= RC2) continue;
+              var s = (SIG[sp[a]] + SIG[sp[b]]) / 2, sr2 = s * s / r2, sr6 = sr2 * sr2 * sr2;
+              var f = 24 * (2 * sr6 * sr6 - sr6) / r2;
+              if (f > 400) f = 400;               // guard against rare overlaps
+              fx[a] += f * dx; fy[a] += f * dy; fx[b] -= f * dx; fy[b] -= f * dy;
+            }
+          }
+        }
+      }
+    }
+    var trails = [];
+    for (i = 0; i < n; i++) trails.push([]);
+    forces();
+    var C1 = Math.exp(-GAMMA * DT), C2 = Math.sqrt((1 - C1 * C1) * T0), spare = null;
+    function gauss() {
+      if (spare !== null) { var g = spare; spare = null; return g; }
+      var u = Math.max(1e-12, rand()), v = rand(), m = Math.sqrt(-2 * Math.log(u));
+      spare = m * Math.sin(TAU * v);
+      return m * Math.cos(TAU * v);
+    }
+    for (var step = 0; step < EQUIL + RECORD; step++) {
+      for (i = 0; i < n; i++) {
+        vx[i] += 0.5 * DT * fx[i]; vy[i] += 0.5 * DT * fy[i];
+        x[i] += DT * vx[i]; y[i] += DT * vy[i];
+        // reflecting walls at the page edges
+        if (x[i] < 0.5) { x[i] = 0.5; vx[i] = Math.abs(vx[i]); } else if (x[i] > Lx - 0.5) { x[i] = Lx - 0.5; vx[i] = -Math.abs(vx[i]); }
+        if (y[i] < 0.5) { y[i] = 0.5; vy[i] = Math.abs(vy[i]); } else if (y[i] > Ly - 0.5) { y[i] = Ly - 0.5; vy[i] = -Math.abs(vy[i]); }
+      }
+      forces();
+      for (i = 0; i < n; i++) {
+        vx[i] += 0.5 * DT * fx[i]; vy[i] += 0.5 * DT * fy[i];
+        // solvent: friction plus a matching thermal kick (keeps temperature at T0)
+        vx[i] = C1 * vx[i] + C2 * gauss(); vy[i] = C1 * vy[i] + C2 * gauss();
+      }
+      if (step >= EQUIL && (step - EQUIL) % EVERY === 0) {
+        for (i = 0; i < n; i++) trails[i].push(x[i] * S, y[i] * S);
+      }
+    }
+
+    var parts = [];
+    for (i = 0; i < n; i++) {
+      trails[i].push(x[i] * S, y[i] * S);
+      parts.push({ pts: trails[i], s: sp[i], x: x[i] * S, y: y[i] * S, r: SIG[sp[i]] * 3.3 });
+    }
+    // bonds: pairs sitting inside each other's potential well
+    var bonds = [];
+    forces();   // refresh the cell list for the final positions
+    for (var r0 = 0; r0 < rows; r0++) for (var c0 = 0; c0 < cols; c0++) {
+      for (var a = head[r0 * cols + c0]; a !== -1; a = next[a]) {
+        for (var dr = -1; dr <= 1; dr++) for (var dc = -1; dc <= 1; dc++) {
+          var r1 = r0 + dr, c1 = c0 + dc;
+          if (r1 < 0 || c1 < 0 || r1 >= rows || c1 >= cols) continue;
+          for (var b = head[r1 * cols + c1]; b !== -1; b = next[b]) {
+            if (b <= a) continue;
+            var s = (SIG[sp[a]] + SIG[sp[b]]) / 2;
+            if (Math.hypot(x[a] - x[b], y[a] - y[b]) < 1.35 * s) bonds.push(parts[a], parts[b]);
+          }
+        }
+      }
+    }
+    return { W: W, H: H, parts: parts, bonds: bonds, STEPS: trails[0] ? trails[0].length / 2 - 1 : 0 };
+  }
+
+  // Neural networks stacked down the page: columns of nodes, fully connected to
+  // the next column by curved edges coloured by the sign of their weight and
+  // drawn bolder the stronger it is; nodes shaded by activation
+  PATTERNS.nn = function (W, H, rand, noise) {
+    var D = dark(), nets = [], y = 10;
+    while (y < H) {
+      var h = 240 + rand() * 160, layers = [], nl = Math.max(4, Math.round(W / (130 + rand() * 60)));
+      var x0 = -20 + rand() * 30, dx = (W + 40 - x0) / (nl - 1), pinch = rand() < 0.5;
+      for (var l = 0; l < nl; l++) {
+        var t = l / (nl - 1), size = pinch ? 3 + Math.round(7 * Math.abs(2 * t - 1)) : 3 + Math.round(rand() * 6);
+        var nodes = [], span = h * (0.25 + 0.7 * (size - 2) / 8);
+        for (var k = 0; k < size; k++) {
+          var ny = y + h / 2 + (size === 1 ? 0 : (k / (size - 1) - 0.5) * span);
+          nodes.push({ x: x0 + l * dx + (rand() - 0.5) * 14, y: ny, act: 0.5 + 0.5 * noise(l * 0.9 + y / 97, k * 0.8) });
+        }
+        layers.push(nodes);
+      }
+      var edges = [];
+      for (l = 0; l < nl - 1; l++) {
+        layers[l].forEach(function (a, i) {
+          layers[l + 1].forEach(function (b, j) {
+            var w = noise(i * 0.61 + l * 3.3 + y / 53, j * 0.67 + y / 71) * 1.6;
+            if (Math.abs(w) > 0.08) edges.push({ a: a, b: b, w: Math.max(-1, Math.min(1, w)) });
+          });
+        });
+      }
+      nets.push({ top: y - 10, bottom: y + h + 10, layers: layers, edges: edges });
+      y += h + 30 + rand() * 60;
+    }
+    var pos = D ? [176, 150, 255] : [106, 61, 240], neg = D ? [236, 180, 96] : [204, 130, 30];
+    var ink = D ? [220, 215, 235] : [40, 36, 60];
+    var paper = parseHex(getComputedStyle(root).getPropertyValue("--bg").trim());
+    return function (ctx, top, bottom) {
+      ctx.lineCap = "round";
+      nets.forEach(function (net) {
+        if (net.bottom < top || net.top > bottom) return;
+        net.edges.forEach(function (e) {
+          var s = Math.abs(e.w);
+          ctx.strokeStyle = rgba(e.w > 0 ? pos : neg, (D ? 0.08 : 0.07) + s * (D ? 0.4 : 0.36));
+          ctx.lineWidth = 0.5 + s * 1.3;
+          var mx = (e.a.x + e.b.x) / 2;
+          ctx.beginPath(); ctx.moveTo(e.a.x, e.a.y);
+          ctx.bezierCurveTo(mx, e.a.y, mx, e.b.y, e.b.x, e.b.y);
+          ctx.stroke();
+        });
+        net.layers.forEach(function (nodes) {
+          nodes.forEach(function (n) {
+            ctx.fillStyle = rgba(mix(paper, pos, Math.max(0, n.act) * 0.85), 1);
+            ctx.strokeStyle = rgba(ink, D ? 0.6 : 0.55); ctx.lineWidth = 1;
+            ctx.beginPath(); ctx.arc(n.x, n.y, 5, 0, TAU); ctx.fill(); ctx.stroke();
+          });
+        });
+      });
+    };
+  };
+
+  // Clustering dendrograms growing in from both page edges: leaves stacked down
+  // the side, right-angled merges reaching inward by merge height, subtrees
+  // below a cut coloured by cluster, a dashed line where the cut falls
+  PATTERNS.dendro = function (W, H, rand, noise) {
+    var D = dark(), LEAF = 9, trees = [];
+    var colors = D ? [[176, 150, 255], [110, 200, 196], [236, 180, 96], [236, 128, 160]]
+                   : [[106, 61, 240], [30, 120, 125], [196, 122, 24], [205, 70, 110]];
+    var grey = D ? [200, 196, 214] : [70, 66, 86];
+    function grow(lo, hi) {
+      var n = hi - lo;
+      if (n === 1) return { y: lo, h: 0, n: 1 };
+      var s = lo + Math.max(1, Math.min(n - 1, Math.round(n * (0.2 + 0.6 * rand()))));
+      var a = grow(lo, s), b = grow(s, hi);
+      return { a: a, b: b, y: (a.y + b.y) / 2, n: n, h: Math.max(a.h, b.h) + (0.25 + rand()) * Math.pow(n, 0.7) };
+    }
+    [1, -1].forEach(function (dir) {
+      var y = 8 + rand() * 40;
+      while (y < H) {
+        var leaves = 18 + Math.round(rand() * 40), reach = W * (0.18 + rand() * 0.22);
+        var root = grow(0, leaves), cut = 0.3 + rand() * 0.25, c = (rand() * 4) | 0;
+        // colour each cluster: the first subtree at or under the cut
+        (function paint(node, col) {
+          node.rh = node.h / root.h;
+          if (col == null && node.rh <= cut) col = c++ % colors.length;
+          node.col = col;
+          if (node.a) { paint(node.a, col); paint(node.b, col); }
+        })(root, null);
+        trees.push({ root: root, y0: y, dir: dir, edge: dir > 0 ? 10 : W - 10, reach: reach, cut: cut,
+                     top: y - 6, bottom: y + leaves * LEAF + 6 });
+        y += leaves * LEAF + 24 + rand() * 50;
+      }
+    });
+    return function (ctx, top, bottom) {
+      ctx.lineCap = "square";
+      trees.forEach(function (t) {
+        if (t.bottom < top || t.top > bottom) return;
+        function X(rh) { return t.edge + t.dir * rh * t.reach; }
+        function Y(y) { return t.y0 + y * LEAF + LEAF / 2; }
+        (function draw(n) {
+          if (!n.a) return;
+          ctx.strokeStyle = n.col == null ? rgba(grey, D ? 0.45 : 0.4) : rgba(colors[n.col], D ? 0.75 : 0.7);
+          ctx.lineWidth = n.col == null ? 1 : 1.1;
+          var x = X(n.rh);
+          ctx.beginPath();
+          ctx.moveTo(X(n.a.rh), Y(n.a.y)); ctx.lineTo(x, Y(n.a.y));
+          ctx.lineTo(x, Y(n.b.y)); ctx.lineTo(X(n.b.rh), Y(n.b.y));
+          ctx.stroke();
+          draw(n.a); draw(n.b);
+        })(t.root);
+        // root stub
+        ctx.strokeStyle = rgba(grey, D ? 0.45 : 0.4); ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(X(1), Y(t.root.y)); ctx.lineTo(X(1) + t.dir * 18, Y(t.root.y)); ctx.stroke();
+        // leaf dots
+        (function leaves(n) {
+          if (n.a) { leaves(n.a); leaves(n.b); return; }
+          ctx.fillStyle = rgba(n.col == null ? grey : colors[n.col], 0.8);
+          ctx.beginPath(); ctx.arc(t.edge, Y(n.y), 1.6, 0, TAU); ctx.fill();
+        })(t.root);
+        // the cut
+        ctx.strokeStyle = rgba(grey, D ? 0.3 : 0.28); ctx.setLineDash([3, 4]);
+        ctx.beginPath(); ctx.moveTo(X(t.cut), t.y0); ctx.lineTo(X(t.cut), t.bottom - 6); ctx.stroke();
+        ctx.setLineDash([]);
+      });
+    };
+  };
+
+  // A waterfall of spectra: traces stacked down the page whose peaks drift and
+  // swell from one trace to the next, each one hiding the traces behind it
+  PATTERNS.spectra = function (W, H, rand, noise) {
+    var D = dark(), GAP = 24, peaks = [], traces = [], np = Math.max(6, Math.round(W / 110));
+    for (var i = 0; i < np; i++) peaks.push({ x: rand() * W, w: 3 + Math.pow(rand(), 2) * 34, k: rand() * 100 });
+    for (var t = 0, y0 = GAP; y0 < H + 80; t++, y0 += GAP) {
+      var pts = [];
+      for (var x = 0; x <= W + 3; x += 3) {
+        var v = 0;
+        for (var j = 0; j < peaks.length; j++) {
+          var p = peaks[j];
+          var px = p.x + 60 * noise(t * 0.03, p.k), h = Math.max(0, noise(t * 0.045, p.k + 7) + 0.45) * 70;
+          var d = (x - px) / p.w;
+          v += h / (1 + d * d);
+        }
+        v += 1.2 * noise(x / 6, t * 3.1);   // detector noise
+        pts.push(x, y0 - v);
+      }
+      traces.push({ y0: y0, pts: pts, tint: t / (H / GAP) });
+    }
+    var stops = D ? [[176, 150, 255], [110, 200, 196], [236, 180, 96]] : [[88, 60, 170], [34, 116, 130], [196, 120, 36]];
+    var bg = getComputedStyle(root).getPropertyValue("--bg").trim();
+    return function (ctx, top, bottom) {
+      ctx.lineWidth = 1.1; ctx.lineJoin = "round";
+      traces.forEach(function (tr) {
+        if (tr.y0 < top - 4 || tr.y0 - 140 > bottom) return;
+        ctx.beginPath();
+        ctx.moveTo(tr.pts[0], tr.pts[1]);
+        for (var i = 2; i < tr.pts.length; i += 2) ctx.lineTo(tr.pts[i], tr.pts[i + 1]);
+        // fill under the trace with paper first, so it hides the ones behind
+        ctx.lineTo(W + 3, tr.y0 + 2); ctx.lineTo(0, tr.y0 + 2); ctx.closePath();
+        ctx.fillStyle = bg; ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(tr.pts[0], tr.pts[1]);
+        for (i = 2; i < tr.pts.length; i += 2) ctx.lineTo(tr.pts[i], tr.pts[i + 1]);
+        ctx.strokeStyle = rgba(ramp(stops, tr.tint), D ? 0.8 : 0.75);
+        ctx.stroke();
+      });
+    };
+  };
+
+  // Topographic contour lines (marching squares over a rolling height map)
+  PATTERNS.contours = function (W, H, rand, noise) {
+    var CELL = 7, STEP = 0.05, cols = Math.ceil(W / CELL) + 1, rows = Math.ceil(H / CELL) + 1;
+    var f = new Float32Array(cols * rows), ox = rand() * 100;
+    for (var r = 0; r < rows; r++)
+      for (var c = 0; c < cols; c++)
+        f[r * cols + c] = fbm(noise, c * CELL / 560 + ox, r * CELL / 560, 4) + r * CELL / 9000;
+    var thin = [], bold = [];   // flat arrays of x1,y1,x2,y2
+    function at(a, b, va, vb, lv) { return a + (b - a) * (lv - va) / (vb - va); }
+    for (r = 0; r < rows - 1; r++) {
+      for (c = 0; c < cols - 1; c++) {
+        var a = f[r * cols + c], b = f[r * cols + c + 1], d = f[(r + 1) * cols + c], e = f[(r + 1) * cols + c + 1];
+        var lo = Math.min(a, b, d, e), hi = Math.max(a, b, d, e);
+        var x = c * CELL, y = r * CELL;
+        for (var n = Math.ceil(lo / STEP); n * STEP <= hi; n++) {
+          var lv = n * STEP, pts = [];
+          if ((a < lv) !== (b < lv)) pts.push(at(x, x + CELL, a, b, lv), y);
+          if ((b < lv) !== (e < lv)) pts.push(x + CELL, at(y, y + CELL, b, e, lv));
+          if ((d < lv) !== (e < lv)) pts.push(at(x, x + CELL, d, e, lv), y + CELL);
+          if ((a < lv) !== (d < lv)) pts.push(x, at(y, y + CELL, a, d, lv));
+          var out = ((n % 5) + 5) % 5 === 0 ? bold : thin;
+          if (pts.length >= 4) out.push(pts[0], pts[1], pts[2], pts[3]);
+          if (pts.length === 8) out.push(pts[4], pts[5], pts[6], pts[7]);
+        }
+      }
+    }
+    var cThin = dark() ? "rgba(214,160,120,0.32)" : "rgba(160,92,54,0.38)";
+    var cBold = dark() ? "rgba(236,186,146,0.62)" : "rgba(122,58,28,0.7)";
+    function stroke(ctx, segs, top, bottom) {
+      ctx.beginPath();
+      for (var i = 0; i < segs.length; i += 4) {
+        if (segs[i + 1] < top - CELL || segs[i + 1] > bottom + CELL) continue;
+        ctx.moveTo(segs[i], segs[i + 1]); ctx.lineTo(segs[i + 2], segs[i + 3]);
+      }
+      ctx.stroke();
+    }
+    return function (ctx, top, bottom) {
+      ctx.lineCap = "round";
+      ctx.strokeStyle = cThin; ctx.lineWidth = 0.8; stroke(ctx, thin, top, bottom);
+      ctx.strokeStyle = cBold; ctx.lineWidth = 1.3; stroke(ctx, bold, top, bottom);
+    };
+  };
+
+  // A wobbly honeycomb of bonds and atoms, broken into patches, with the odd
+  // double bond and highlighted atom
+  PATTERNS.lattice = function (W, H, rand, noise) {
+    var A = 22, S3 = Math.sqrt(3), ax = A * S3, ay = 1.5 * A, ox = rand() * 100;
+    var atoms = {}, bonds = [];
+    function atom(i, j, s) {
+      var key = i + "," + j + "," + s;
+      if (atoms[key]) return atoms[key];
+      var x = i * ax + j * ax / 2, y = j * ay + (s ? A : 0);
+      var wob = 5;
+      x += wob * noise(x / 120 + ox, y / 120); y += wob * noise(x / 120, y / 120 + ox);
+      return (atoms[key] = { x: x, y: y, n: 0, hot: rand() < 0.04 });
+    }
+    function keep(p, q) {
+      var mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2;
+      return fbm(noise, mx / 260 + ox, my / 260, 3) > -0.12 && rand() > 0.07;
+    }
+    function bond(p, q) {
+      if (p.x < -A || p.x > W + A || q.x < -A || q.x > W + A || p.y > H + A || q.y > H + A || p.y < -A || q.y < -A) return;
+      if (!keep(p, q)) return;
+      p.n++; q.n++;
+      bonds.push({ p: p, q: q, dbl: rand() < 0.06 });
+    }
+    for (var j = -1; j * ay < H + A; j++) {
+      for (var i = Math.floor(-j / 2) - 1; i * ax + j * ax / 2 < W + ax; i++) {
+        var a = atom(i, j, 0);
+        bond(a, atom(i, j, 1));
+        bond(a, atom(i, j - 1, 1));
+        bond(a, atom(i + 1, j - 1, 1));
+      }
+    }
+    var list = Object.keys(atoms).map(function (k) { return atoms[k]; }).filter(function (a) { return a.n > 0; });
+    var cBond = dark() ? "rgba(112,192,190,0.42)" : "rgba(38,104,108,0.45)";
+    var cAtom = dark() ? "rgba(150,216,210,0.8)" : "rgba(28,82,86,0.75)";
+    var cHot = dark() ? "rgba(244,154,96,0.9)" : "rgba(224,112,52,0.85)";
+    return function (ctx, top, bottom) {
+      ctx.strokeStyle = cBond; ctx.lineWidth = 1; ctx.lineCap = "round";
+      ctx.beginPath();
+      bonds.forEach(function (b) {
+        if (Math.max(b.p.y, b.q.y) < top - A || Math.min(b.p.y, b.q.y) > bottom + A) return;
+        ctx.moveTo(b.p.x, b.p.y); ctx.lineTo(b.q.x, b.q.y);
+        if (b.dbl) {
+          var dx = b.q.x - b.p.x, dy = b.q.y - b.p.y, l = Math.hypot(dx, dy), nx = -dy / l * 3.2, ny = dx / l * 3.2;
+          ctx.moveTo(b.p.x + nx + dx * 0.18, b.p.y + ny + dy * 0.18);
+          ctx.lineTo(b.q.x + nx - dx * 0.18, b.q.y + ny - dy * 0.18);
+        }
+      });
+      ctx.stroke();
+      list.forEach(function (a) {
+        if (a.y < top - 8 || a.y > bottom + 8) return;
+        ctx.fillStyle = a.hot ? cHot : cAtom;
+        ctx.beginPath(); ctx.arc(a.x, a.y, a.hot ? 3.2 : 1.7, 0, TAU); ctx.fill();
+      });
+    };
+  };
+
+  // A staggered dot screen; dot size follows slow diagonal waves bent by noise
+  PATTERNS.halftone = function (W, H, rand, noise) {
+    var G = 11, ox = rand() * 100, ang = (rand() * 0.6 + 0.4), dots = [];
+    var stops = dark() ? [[84, 176, 128], [140, 196, 110], [236, 192, 84]]
+                       : [[40, 108, 78], [104, 140, 60], [212, 158, 36]];
+    for (var r = 0, y = G / 2; y < H + G; r++, y += G * 0.87) {
+      for (var x = (r % 2) * G / 2; x < W + G; x += G) {
+        var warp = fbm(noise, x / 380 + ox, y / 380, 3);
+        var wave = Math.sin((x * Math.cos(ang) + y * Math.sin(ang)) / 70 + warp * 4);
+        var v = 0.5 + 0.32 * wave + 0.28 * fbm(noise, x / 170, y / 170 + ox, 2);
+        var rad = Math.pow(Math.max(0, v), 1.7) * 4.4;
+        if (rad < 0.45) continue;
+        var t = 0.5 + 0.6 * noise(x / 700, y / 700 + ox * 2);
+        dots.push(x, y, rad, t);
+      }
+    }
+    var a = dark() ? 0.6 : 0.62;
+    return function (ctx, top, bottom) {
+      for (var i = 0; i < dots.length; i += 4) {
+        var y = dots[i + 1];
+        if (y < top - 6 || y > bottom + 6) continue;
+        ctx.fillStyle = rgba(ramp(stops, dots[i + 3]), a);
+        ctx.beginPath(); ctx.arc(dots[i], y, dots[i + 2], 0, TAU); ctx.fill();
+      }
+    };
+  };
+
+  if (!PATTERNS[name]) name = "flow";
+
+  /* ---------------- where text sits ----------------
+     Each block of text (a heading, a paragraph, a row of tags) as a rectangle,
+     plus bridges across the gaps between close neighbours, so a list reads as
+     one clean block. Stacked neighbours bridge bigger gaps than side-by-side
+     ones. Images aren't measured: they cover the pattern anyway. */
+  function clearRects() {
+    var parts = [], walls = [];
+    var sy = window.scrollY, sx = window.scrollX, W0 = document.documentElement.clientWidth;
+
+    // Home page: nothing above the caption under the protein
+    var cap = hero && hero.querySelector(".hero-structures");
+    if (cap && !cap.hidden) walls.push([0, -FEATHER, W0, cap.getBoundingClientRect().top + sy - MARGIN]);
+    else if (heroCanvas) walls.push([0, -FEATHER, W0, heroCanvas.getBoundingClientRect().bottom + sy]);
+
+    // Sticky labels are measured where they sit in the page, not where they're stuck
+    var sticky = [];
+    main.querySelectorAll("*").forEach(function (el) {
+      if (getComputedStyle(el).position === "sticky") { sticky.push(el); el.style.position = "static"; }
+    });
+    var blocks = new Map(), boxes = [];
+    function blockOf(el) {
+      while (el && el !== document.body) {
+        if (!/^inline($|-flex|-grid)/.test(getComputedStyle(el).display) || el.tagName === "LI") return el;
+        el = el.parentElement;
+      }
+      return el;
+    }
+    [hero, main].forEach(function (scope) {
+      if (!scope) return;
+      var walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, {
+        acceptNode: function (n) { return /\S/.test(n.nodeValue) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT; }
+      });
+      var range = document.createRange(), node;
+      while ((node = walker.nextNode())) {
+        if (node.parentElement.closest(".sr-only")) continue;
+        range.selectNodeContents(node);
+        var rects = range.getClientRects(), el = blockOf(node.parentElement), box = blocks.get(el);
+        for (var i = 0; i < rects.length; i++) {
+          var r = rects[i];
+          if (!r.width || !r.height) continue;
+          if (!box) { box = [Infinity, Infinity, -Infinity, -Infinity]; blocks.set(el, box); }
+          box[0] = Math.min(box[0], r.left + sx); box[1] = Math.min(box[1], r.top + sy);
+          box[2] = Math.max(box[2], r.right + sx); box[3] = Math.max(box[3], r.bottom + sy);
+        }
+      }
+    });
+    sticky.forEach(function (el) { el.style.position = ""; });
+    blocks.forEach(function (box) { boxes.push(box); parts.push(box); });
+    for (var i = 0; i < boxes.length; i++) {
+      for (var j = i + 1; j < boxes.length; j++) {
+        var p = boxes[i], q = boxes[j];
+        var x0 = Math.max(p[0], q[0]), x1 = Math.min(p[2], q[2]);
+        var y0 = Math.max(p[1], q[1]), y1 = Math.min(p[3], q[3]);
+        if (x1 > x0 && Math.max(p[1], q[1]) - Math.min(p[3], q[3]) < JOIN_Y) {
+          parts.push([x0, Math.min(p[3], q[3]), x1, Math.max(p[1], q[1])]);
+        } else if (y1 > y0 && Math.max(p[0], q[0]) - Math.min(p[2], q[2]) < JOIN_X) {
+          parts.push([Math.min(p[2], q[2]), y0, Math.max(p[0], q[0]), y1]);
+        }
+      }
+    }
+    return walls.concat(parts.map(function (p) { return [p[0] - MARGIN, p[1] - MARGIN, p[2] + MARGIN, p[3] + MARGIN]; }));
+  }
+
+  /* ---------------- drawing ---------------- */
+  function pageHeight() { return Math.ceil(main.getBoundingClientRect().bottom + window.scrollY); }
+
+  var lastW = 0, lastH = 0, lastTheme = "", first = true;
+  function build() {
+    var W = document.documentElement.clientWidth, H = pageHeight();
+    lastW = W; lastH = H; lastTheme = root.getAttribute("data-theme");
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var rand = rng32(seed), noise = makeNoise(rand);
+    var draw = PATTERNS[name](W, H, rand, noise);
+    var clear = clearRects();
+
+    layer.style.width = W + "px";
+    layer.style.height = H + "px";
+    while (layer.firstChild) layer.removeChild(layer.firstChild);
+    for (var top = 0; top < H; top += STRIP) {
+      var h = Math.min(STRIP, H - top), cv = document.createElement("canvas");
+      cv.width = Math.ceil(W * dpr); cv.height = Math.ceil(h * dpr);
+      cv.style.top = top + "px"; cv.style.width = W + "px"; cv.style.height = h + "px";
+      var ctx = cv.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, -top * dpr);
+      draw(ctx, top, top + h);
+
+      // Fade the pattern out around text: erase each clear area through a blurred
+      // shadow (the shape itself is drawn far off-canvas, only its shadow lands)
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalCompositeOperation = "destination-out";
+      ctx.fillStyle = ctx.shadowColor = "#000";
+      ctx.shadowBlur = FEATHER * dpr;
+      var OFF = 1e5;
+      ctx.shadowOffsetX = OFF;
+      clear.forEach(function (b) {
+        if (b[3] + FEATHER < top || b[1] - FEATHER > top + h) return;
+        var e = FEATHER / 2;
+        ctx.fillRect((b[0] - e) * dpr - OFF, (b[1] - e - top) * dpr, (b[2] - b[0] + 2 * e) * dpr, (b[3] - b[1] + 2 * e) * dpr);
+      });
+      layer.appendChild(cv);
+    }
+    if (first) { first = false; layer.classList.add("sketch-in"); }
+  }
+
+  var timer;
+  function schedule() {
+    clearTimeout(timer);
+    timer = setTimeout(function () {
+      if (document.documentElement.clientWidth !== lastW || pageHeight() !== lastH ||
+          root.getAttribute("data-theme") !== lastTheme) build();
+    }, 250);
+  }
+
+  // Start once fonts are in (and, on the home page, once the protein and its
+  // caption are laid out), so text is measured where it will actually sit
+  var ready = [document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()];
+  if (heroCanvas) {
+    ready.push(new Promise(function (r) {
+      var cap = hero.querySelector(".hero-structures");
+      if (cap && !cap.hidden) r();
+      else document.addEventListener("particles:built", r, { once: true });
+    }));
+  }
+  Promise.race([Promise.all(ready), new Promise(function (r) { setTimeout(r, 2500); })]).then(function () {
+    build();
+    if ("ResizeObserver" in window) new ResizeObserver(schedule).observe(document.body);
+    window.addEventListener("resize", schedule);
+    new MutationObserver(schedule).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+    document.addEventListener("particles:built", function () { lastW = -1; schedule(); });
+  });
+})();

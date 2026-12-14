@@ -90,6 +90,16 @@
     var size = Math.min((w * this.fit) / m.width * 100, (h * 0.9) / inkH);
     // Optionally match another field's type size (still never overflowing this canvas)
     if (this.matchSize) size = Math.min(size, this.matchSize);
+    // Optionally cap at data-cap-scale × the size data-cap-text would get in a
+    // full-width band clamp(220px, 42vh, 460px) tall
+    var capText = this.canvas.dataset.capText;
+    if (capText) {
+      var cm = o.measureText(capText);
+      var capH = Math.min(460, Math.max(220, window.innerHeight * 0.42));
+      var capInk = (cm.actualBoundingBoxAscent + cm.actualBoundingBoxDescent) / 100;
+      var cap = Math.min((w * 0.9) / cm.width * 100, (capH * 0.9) / capInk);
+      size = Math.min(size, cap * (parseFloat(this.canvas.dataset.capScale) || 1));
+    }
     this.fontSize = size;
     o.font = font(size);
     m = o.measureText(this.text);
@@ -277,6 +287,8 @@
       q.x = home ? q.hx : q.ix; q.y = home ? q.hy : q.iy;
     });
     this.particles = ps;
+    // Lets the background sketch measure the hero once it's laid out
+    document.dispatchEvent(new CustomEvent("particles:built"));
     this.chains = meta;
     this.segs = segs;
     this.step = Math.max(2, Math.round(spx * 2));
@@ -831,37 +843,4 @@
     };
   }
 
-  /* ------------------------------------------------------------------------
-     Scroll reveals, staggered within each group
-  ------------------------------------------------------------------------ */
-  var reveals = document.querySelectorAll("[data-reveal]");
-  if ("IntersectionObserver" in window && !reduceMotion) {
-    var io = new IntersectionObserver(function (entries) {
-      var i = 0;
-      entries.forEach(function (e) {
-        if (!e.isIntersecting) return;
-        e.target.style.setProperty("--delay", (i++ * 0.08) + "s");
-        e.target.classList.add("in");
-        io.unobserve(e.target);
-      });
-    }, { rootMargin: "0px 0px -8% 0px" });
-    reveals.forEach(function (el) { io.observe(el); });
-  } else {
-    reveals.forEach(function (el) { el.classList.add("in"); });
-  }
-
-  /* ------------------------------------------------------------------------
-     Live local time
-  ------------------------------------------------------------------------ */
-  document.querySelectorAll(".clock").forEach(function (el) {
-    var fmt;
-    try {
-      fmt = new Intl.DateTimeFormat("en-US", {
-        timeZone: el.dataset.tz, hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false, timeZoneName: "short"
-      });
-    } catch (e) { el.parentNode.hidden = true; return; }
-    var tick = function () { el.textContent = fmt.format(new Date()); };
-    tick();
-    setInterval(tick, 1000);
-  });
 })();

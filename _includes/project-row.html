@@ -1,5 +1,5 @@
 {% assign w = include.item %}
-<li data-reveal>
+<li>
   <a class="work-row" href="{{ w.url | default: '/projects/' }}"{% if w.url contains '://' %} target="_blank" rel="noopener"{% endif %}{% if w.image %} data-preview="{{ w.image | prepend: '/assets/img/' | relative_url }}"{% endif %}>
     <span class="work-idx">{{ include.index | prepend: '0' | slice: -2, 2 }}</span>
     <span class="work-main">
