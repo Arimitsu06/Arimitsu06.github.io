@@ -1,6 +1,6 @@
 /* ==========================================================================
    Background: watercolor washes with pen-and-ink, drawn behind the whole page
-   and faded out around blocks of text. Random on every load.
+   and frosted (blurred and tinted) behind blocks of text. Random on every load.
 
    Each wash is a polygon deformed by recursive midpoint displacement, then
    ~20 further-deformed copies are laid down at a few percent opacity, so the
@@ -18,8 +18,8 @@
   var STRIP = 1024;    // page is drawn on canvases this tall, px
   var MARGIN = 26;     // clear space kept around blocks of text, px
   var FEATHER = 28;    // how softly the pattern fades out above the protein caption, px
-  var EDGE = 10;       // ...and, more tightly, around text, px
-  var RADIUS = 32;     // corner radius of the clear areas around text, px
+  var RADIUS = 32;     // corner radius of the frosted panels behind text, px
+  var BLUR = 14;       // blur of those panels, px (the same as the sticky labels')
   var JOIN_X = 140;    // text this close side by side is one block, px
   var JOIN_Y = 180;    // text this close in the same column is one block, px
   var TAU = Math.PI * 2;
@@ -87,6 +87,13 @@
     ctx.closePath(); ctx.fill();
   }
   function flat(poly) { return poly.map(function (q) { return [q.x, q.y]; }); }
+  function roundRect(ctx, x, y, w, h, r) {
+    r = Math.min(r, w / 2, h / 2);
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
 
   /* ---------------- the pattern ---------------- */
   function watercolor(W, H, rand) {
@@ -223,6 +230,7 @@
     var dpr = Math.min(window.devicePixelRatio || 1, 2);
     var draw = watercolor(W, H, rng32(seed));
     var clear = clearRects();
+    var tint = getComputedStyle(document.documentElement).getPropertyValue("--nav-bg").trim() || "rgba(246,244,239,0.66)";
 
     layer.style.width = W + "px";
     layer.style.height = H + "px";
@@ -235,27 +243,39 @@
       ctx.setTransform(dpr, 0, 0, dpr, 0, -top * dpr);
       draw(ctx, top, top + h);
 
-      // Fade the pattern out around text (tightly) and above the protein caption
-      // (softly): erase each area through a blurred shadow (the shape is drawn
-      // far off-canvas, only its shadow lands)
+      // Behind text, frost the pattern like the sticky labels: inside rounded
+      // panels, redraw the strip blurred and lay the labels' tint over it
       ctx.setTransform(1, 0, 0, 1, 0, 0);
+      var copy = document.createElement("canvas");
+      copy.width = cv.width; copy.height = cv.height;
+      copy.getContext("2d").drawImage(cv, 0, 0);
+      ctx.save();
+      ctx.beginPath();
+      clear.hard.forEach(function (b) {
+        if (b[3] < top || b[1] > top + h) return;
+        roundRect(ctx, b[0] * dpr, (b[1] - top) * dpr, (b[2] - b[0]) * dpr, (b[3] - b[1]) * dpr, RADIUS * dpr);
+      });
+      ctx.clip();
+      ctx.clearRect(0, 0, cv.width, cv.height);
+      if (typeof ctx.filter === "string") {
+        ctx.filter = "blur(" + BLUR * dpr + "px)";
+        ctx.drawImage(copy, 0, 0);
+        ctx.filter = "none";
+      }
+      ctx.fillStyle = tint;
+      ctx.fillRect(0, 0, cv.width, cv.height);
+      ctx.restore();
+
+      // Above the protein caption, fade it out softly instead: erase through a
+      // blurred shadow (the shape is drawn far off-canvas, only its shadow lands)
       ctx.globalCompositeOperation = "destination-out";
       ctx.fillStyle = ctx.shadowColor = "#000";
-      var OFF = 1e5;
+      ctx.shadowBlur = FEATHER * dpr;
+      var OFF = 1e5, e = FEATHER / 2;
       ctx.shadowOffsetX = OFF;
-      [[clear.hard, EDGE, RADIUS], [clear.soft, FEATHER, 0]].forEach(function (set) {
-        var f = set[1], e = f / 2;
-        ctx.shadowBlur = f * dpr;
-        set[0].forEach(function (b) {
-          if (b[3] + f < top || b[1] - f > top + h) return;
-          var x = (b[0] - e) * dpr - OFF, y = (b[1] - e - top) * dpr, w = (b[2] - b[0] + 2 * e) * dpr, hh = (b[3] - b[1] + 2 * e) * dpr;
-          var r = Math.min(set[2] * dpr, w / 2, hh / 2);
-          ctx.beginPath();
-          ctx.moveTo(x + r, y);
-          ctx.arcTo(x + w, y, x + w, y + hh, r); ctx.arcTo(x + w, y + hh, x, y + hh, r);
-          ctx.arcTo(x, y + hh, x, y, r); ctx.arcTo(x, y, x + w, y, r);
-          ctx.closePath(); ctx.fill();
-        });
+      clear.soft.forEach(function (b) {
+        if (b[3] + FEATHER < top || b[1] - FEATHER > top + h) return;
+        ctx.fillRect((b[0] - e) * dpr - OFF, (b[1] - e - top) * dpr, (b[2] - b[0] + 2 * e) * dpr, (b[3] - b[1] + 2 * e) * dpr);
       });
       layer.appendChild(cv);
     }
