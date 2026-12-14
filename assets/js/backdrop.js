@@ -1,8 +1,12 @@
 /* ==========================================================================
    Background patterns, drawn behind the whole page and faded out around blocks
    of text. Each page picks one with `pattern:` in its front matter; any page can
-   preview another with ?pattern=cardioid|phase|rosette|flow2|pes|md|ultrasound|dendro|nn|spectra|flow|contours|lattice|halftone
+   preview another with ?pattern=watercolor|hachure|crosshatch|scribble|cardioid|phase|rosette|flow2|pes|md|ultrasound|dendro|nn|spectra|flow|contours|lattice|halftone
    (or ?pattern=cracks, which sketch.js draws).
+     watercolor layered translucent washes with misregistered pen outlines
+     hachure    map-style relief hachures on an invisible terrain
+     crosshatch pen-and-ink cross-hatching of a tone field
+     scribble   looping pencil-scribble shading
      cardioid   string-art cardioids/nephroids: chords z_k -> z_(m k) on circles
      phase      phase portrait of a rational f(z): |f| rings and arg f rays
      rosette    closed curves sum a_k e^(i n_k t): epicycloids, spirographs
@@ -666,6 +670,205 @@
         for (i = 2; i < tr.pts.length; i += 2) ctx.lineTo(tr.pts[i], tr.pts[i + 1]);
         ctx.strokeStyle = rgba(ramp(stops, tr.tint), D ? 0.8 : 0.75);
         ctx.stroke();
+      });
+    };
+  };
+
+  /* ---- hand-drawn patterns: watercolor, hachure, crosshatch, scribble ---- */
+
+  function gaussian(rand) {
+    return Math.sqrt(-2 * Math.log(Math.max(1e-12, rand()))) * Math.cos(TAU * rand());
+  }
+  // Batch strokes into a few "pens" (width + alpha), one path per pen
+  function inkPens(ctx, pens, top, bottom) {
+    pens.forEach(function (pen) {
+      ctx.strokeStyle = pen.color; ctx.lineWidth = pen.width;
+      ctx.beginPath();
+      for (var i = 0; i < pen.s.length; i += 7) {
+        var y = pen.s[i + 1];
+        if (y < top - 20 || y > bottom + 20) continue;
+        ctx.moveTo(pen.s[i], y);
+        ctx.quadraticCurveTo(pen.s[i + 2], pen.s[i + 3], pen.s[i + 4], pen.s[i + 5]);
+      }
+      ctx.stroke();
+    });
+  }
+  // A short hand stroke from (x1,y1) to (x2,y2): ends jittered, middle bowed
+  function handStroke(out, x1, y1, x2, y2, rand, bow, jit) {
+    var dx = x2 - x1, dy = y2 - y1, l = Math.hypot(dx, dy) || 1, nx = -dy / l, ny = dx / l;
+    var a = (rand() - 0.5) * jit, b = (rand() - 0.5) * jit, m = (rand() - 0.5) * bow;
+    x1 += dx / l * a; y1 += dy / l * a; x2 += dx / l * b; y2 += dy / l * b;
+    out.push(x1, y1, (x1 + x2) / 2 + nx * m, (y1 + y2) / 2 + ny * m, x2, y2, 0);
+  }
+
+  // Watercolor: each blob is a polygon deformed by recursive midpoint
+  // displacement, then ~16 further-deformed copies are laid down at a few
+  // percent opacity, so edges bleed and pool like wet pigment. A pen outline,
+  // slightly misregistered and left open, goes on top; a few ink spatters.
+  PATTERNS.watercolor = function (W, H, rand) {
+    var D = dark();
+    var pigments = D ? [[120, 150, 220], [230, 140, 90], [220, 190, 110], [140, 190, 150], [220, 130, 150]]
+                     : [[52, 78, 130], [180, 82, 40], [200, 150, 60], [92, 124, 84], [190, 90, 104]];
+    var ink = D ? [225, 220, 235] : [38, 34, 48];
+    function deform(poly, depth, scale) {
+      for (var d = 0; d < depth; d++) {
+        var out = [];
+        for (var i = 0; i < poly.length; i++) {
+          var a = poly[i], b = poly[(i + 1) % poly.length], l = Math.hypot(b.x - a.x, b.y - a.y);
+          out.push(a);
+          out.push({ x: (a.x + b.x) / 2 + gaussian(rand) * l * a.v * scale, y: (a.y + b.y) / 2 + gaussian(rand) * l * a.v * scale,
+                     v: (a.v + b.v) / 2 * (0.7 + rand() * 0.4) });
+        }
+        poly = out;
+      }
+      return poly;
+    }
+    var blobs = [];
+    scatter(W, H, rand, 330, 0.25).forEach(function (p) {
+      var R = 55 + rand() * 110, base = [];
+      for (var k = 0; k < 10; k++) {
+        var t = TAU * k / 10, rr = R * (0.8 + rand() * 0.4);
+        base.push({ x: p[0] + Math.cos(t) * rr, y: p[1] + Math.sin(t) * rr * (0.7 + rand() * 0.5), v: 0.12 + rand() * 0.35 });
+      }
+      base = deform(base, 3, 0.5);
+      var layers = [];
+      for (var L = 0; L < 20; L++) layers.push(deform(base.slice(), 3, 0.55).map(function (q) { return [q.x, q.y]; }));
+      var outline = null;
+      if (rand() < 0.7) {
+        var ox = (rand() - 0.5) * 14, oy = (rand() - 0.5) * 14, o = deform(base.slice(), 1, 0.15);
+        var start = (rand() * o.length) | 0, len = Math.floor(o.length * (0.7 + rand() * 0.25));
+        outline = [];
+        for (var j = 0; j < len; j++) { var q = o[(start + j) % o.length]; outline.push(q.x + ox, q.y + oy); }
+      }
+      var spat = [];
+      if (rand() < 0.35) for (var s = 0; s < 4 + rand() * 8; s++) {
+        var ang = rand() * TAU, dist = R * (1 + rand() * 0.6);
+        spat.push(p[0] + Math.cos(ang) * dist, p[1] + Math.sin(ang) * dist, 0.6 + Math.pow(rand(), 3) * 3);
+      }
+      blobs.push({ y: p[1], R: R * 1.8, layers: layers, color: pigments[(rand() * pigments.length) | 0],
+                   outline: outline, spat: spat, dbl: rand() < 0.3 });
+    });
+    return function (ctx, top, bottom) {
+      blobs.forEach(function (b) {
+        if (b.y + b.R < top || b.y - b.R > bottom) return;
+        ctx.fillStyle = rgba(b.color, D ? 0.028 : 0.034);
+        b.layers.forEach(function (poly) {
+          ctx.beginPath(); ctx.moveTo(poly[0][0], poly[0][1]);
+          for (var i = 1; i < poly.length; i++) ctx.lineTo(poly[i][0], poly[i][1]);
+          ctx.closePath(); ctx.fill();
+        });
+        if (b.outline) {
+          ctx.lineCap = ctx.lineJoin = "round";
+          for (var pass = 0; pass < (b.dbl ? 2 : 1); pass++) {
+            ctx.strokeStyle = rgba(ink, pass ? 0.35 : (D ? 0.7 : 0.65)); ctx.lineWidth = pass ? 0.7 : 1.1;
+            ctx.beginPath(); ctx.moveTo(b.outline[0] + pass * 2, b.outline[1] - pass * 1.5);
+            for (var i = 2; i < b.outline.length; i += 2) ctx.lineTo(b.outline[i] + pass * 2, b.outline[i + 1] - pass * 1.5);
+            ctx.stroke();
+          }
+        }
+        ctx.fillStyle = rgba(ink, D ? 0.5 : 0.45);
+        for (var s = 0; s < b.spat.length; s += 3) { ctx.beginPath(); ctx.arc(b.spat[s], b.spat[s + 1], b.spat[s + 2], 0, TAU); ctx.fill(); }
+      });
+    };
+  };
+
+  // Hachures, the way 19th-century maps shaded relief: short strokes laid
+  // downhill on an invisible terrain, heavy and close on steep ground, absent
+  // on the flats, so mountains appear without a single outline
+  PATTERNS.hachure = function (W, H, rand, noise) {
+    var D = dark(), G = 6, cols = Math.ceil(W / G) + 2, rows = Math.ceil(H / G) + 2, ox = rand() * 50;
+    var h = new Float32Array(cols * rows);
+    for (var r = 0; r < rows; r++) for (var c = 0; c < cols; c++) h[r * cols + c] = fbm(noise, c * G / 430 + ox, r * G / 430, 4);
+    function grad(x, y) {
+      var c = Math.min(cols - 2, Math.max(1, Math.round(x / G))), r = Math.min(rows - 2, Math.max(1, Math.round(y / G)));
+      return [(h[r * cols + c + 1] - h[r * cols + c - 1]) / (2 * G), (h[(r + 1) * cols + c] - h[(r - 1) * cols + c]) / (2 * G)];
+    }
+    var cand = [], slopes = [];
+    for (var y = 0; y < H; y += 4.2) for (var x = 0; x < W; x += 4.2) {
+      var px = x + rand() * 4.2, py = y + rand() * 4.2, g = grad(px, py), s = Math.hypot(g[0], g[1]);
+      cand.push(px, py, g[0], g[1], s); slopes.push(s);
+    }
+    slopes.sort(function (a, b) { return a - b; });
+    var s0 = slopes[(slopes.length * 0.4) | 0], s1 = slopes[(slopes.length * 0.97) | 0];
+    var sepia = D ? [222, 196, 160] : [86, 56, 36];
+    var pens = [0, 1, 2].map(function (k) { return { color: rgba(sepia, (D ? 0.6 : 0.58) + k * 0.13), width: 0.55 + k * 0.45, s: [] }; });
+    for (var i = 0; i < cand.length; i += 5) {
+      var t = (cand[i + 4] - s0) / (s1 - s0);
+      if (t <= 0 || rand() > Math.min(1, t) * 0.6) continue;
+      t = Math.min(1, t);
+      var dx = -cand[i + 2] / cand[i + 4], dy = -cand[i + 3] / cand[i + 4], L = 7 + 7 * t;
+      handStroke(pens[Math.min(2, (t * 3) | 0)].s, cand[i] - dx * L / 2, cand[i + 1] - dy * L / 2,
+                 cand[i] + dx * L / 2, cand[i + 1] + dy * L / 2, rand, 1.2, 1.5);
+    }
+    return function (ctx, top, bottom) { ctx.lineCap = "round"; inkPens(ctx, pens, top, bottom); };
+  };
+
+  // Pen-and-ink cross-hatching: a tone field built up in up to four layers of
+  // parallel hatching at different angles; each stroke is short, slightly
+  // bowed, with ragged starts and stops, like a hand working across the page
+  PATTERNS.crosshatch = function (W, H, rand, noise) {
+    var D = dark(), G = 8, cols = Math.ceil(W / G) + 2, rows = Math.ceil(H / G) + 2, ox = rand() * 50;
+    var tone = new Float32Array(cols * rows);
+    for (var r = 0; r < rows; r++) for (var c = 0; c < cols; c++) {
+      var v = 0.5 + 0.75 * fbm(noise, c * G / 520 + ox, r * G / 520, 4);
+      tone[r * cols + c] = Math.max(0, Math.min(1, (v - 0.25) / 0.45));
+    }
+    function T(x, y) { return tone[Math.min(rows - 1, Math.max(0, Math.round(y / G))) * cols + Math.min(cols - 1, Math.max(0, Math.round(x / G)))]; }
+    var a0 = rand() * Math.PI, ink = D ? [215, 215, 235] : [28, 32, 58];
+    var layers = [[0.18, a0], [0.42, a0 + Math.PI / 2 + 0.1], [0.62, a0 + Math.PI / 4 - 0.05], [0.8, a0 - Math.PI / 5]];
+    var pens = [0, 1, 2, 3].map(function (k) { return { color: rgba(ink, (D ? 0.55 : 0.5) + (k % 2) * 0.12), width: 0.7 + (k % 2) * 0.3, s: [] }; });
+    var SP = 6.5, STEP = 5, diag = Math.hypot(W, H);
+    layers.forEach(function (Lr, li) {
+      var thr = Lr[0], ang = Lr[1] + (rand() - 0.5) * 0.08, dx = Math.cos(ang), dy = Math.sin(ang), nx = -dy, ny = dx;
+      for (var u = -diag; u < diag; u += SP * (0.85 + rand() * 0.3)) {
+        var cx = W / 2 + nx * u, cy = H / 2 + ny * u, run = null, runLen = 0, target = 30 + rand() * 60;
+        for (var s = -diag; s <= diag; s += STEP) {
+          var x = cx + dx * s, y = cy + dy * s;
+          var on = x >= 0 && y >= 0 && x <= W && y <= H && T(x, y) > thr + (rand() - 0.5) * 0.08;
+          if (on && !run) { run = [x, y]; runLen = 0; target = 25 + rand() * 65; }
+          else if (run && (!on || runLen >= target)) {
+            handStroke(pens[(rand() * 4) | 0].s, run[0], run[1], x - dx * STEP, y - dy * STEP, rand, 2.2, 3);
+            run = on ? [x + dx * (2 + rand() * 3), y + dy * (2 + rand() * 3)] : null; runLen = 0; target = 25 + rand() * 65;
+          }
+          if (run) runLen += STEP;
+        }
+      }
+    });
+    return function (ctx, top, bottom) { ctx.lineCap = "round"; inkPens(ctx, pens, top, bottom); };
+  };
+
+  // Pencil scribble: continuous looping coils, like shading by circling a
+  // pencil, drifting along a slow flow; they coil tighter where it's darker
+  // and get a second faint pass offset a hair for graphite grain
+  PATTERNS.scribble = function (W, H, rand, noise) {
+    var D = dark(), paths = [], n = Math.max(8, Math.round(W * H / 60000)), ox = rand() * 50;
+    var lead = D ? [205, 205, 220] : [62, 60, 72], orange = D ? [255, 140, 60] : [214, 92, 12];
+    for (var k = 0; k < n; k++) {
+      var cx = rand() * W, cy = rand() * H, phi = rand() * TAU, pts = [], N = 700 + rand() * 1100;
+      var spin = (rand() < 0.5 ? -1 : 1) * (0.3 + rand() * 0.12), r0 = 9 + rand() * 12;
+      for (var i = 0; i < N; i++) {
+        var dens = 0.5 + 0.5 * fbm(noise, cx / 380 + ox, cy / 380, 3);
+        var fa = fbm(noise, cx / 700, cy / 700 + ox, 2) * TAU * 1.5;
+        var drift = 0.15 + 0.7 * (1 - dens);
+        cx += Math.cos(fa) * drift; cy += Math.sin(fa) * drift;
+        phi += spin * (0.85 + 0.3 * rand());
+        var rr = r0 * (0.6 + 0.8 * (0.5 + 0.5 * noise(i * 0.02, k * 7.1))) + (rand() - 0.5) * 2;
+        pts.push(cx + Math.cos(phi) * rr, cy + Math.sin(phi) * rr * (0.75 + 0.25 * Math.sin(i * 0.01)));
+      }
+      var ys = pts.filter(function (_, j) { return j % 2; });
+      paths.push({ pts: pts, y0: Math.min.apply(null, ys) - 20, y1: Math.max.apply(null, ys) + 20,
+                   color: rand() < 0.22 ? orange : lead, a: 0.32 + rand() * 0.22 });
+    }
+    return function (ctx, top, bottom) {
+      ctx.lineCap = ctx.lineJoin = "round";
+      paths.forEach(function (p) {
+        if (p.y1 < top || p.y0 > bottom) return;
+        for (var pass = 0; pass < 2; pass++) {
+          ctx.strokeStyle = rgba(p.color, pass ? p.a * 0.35 : p.a); ctx.lineWidth = pass ? 0.5 : 0.65;
+          ctx.beginPath(); ctx.moveTo(p.pts[0] + pass * 0.8, p.pts[1] + pass * 0.6);
+          for (var i = 2; i < p.pts.length; i += 2) ctx.lineTo(p.pts[i] + pass * 0.8, p.pts[i + 1] + pass * 0.6);
+          ctx.stroke();
+        }
       });
     };
   };
