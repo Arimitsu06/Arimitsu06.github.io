@@ -19,6 +19,7 @@
   var MARGIN = 26;     // clear space kept around blocks of text, px
   var FEATHER = 28;    // how softly the pattern fades out above the protein caption, px
   var EDGE = 10;       // ...and, more tightly, around text, px
+  var RADIUS = 32;     // corner radius of the clear areas around text, px
   var JOIN_X = 140;    // text this close side by side is one block, px
   var JOIN_Y = 180;    // text this close in the same column is one block, px
   var TAU = Math.PI * 2;
@@ -242,12 +243,18 @@
       ctx.fillStyle = ctx.shadowColor = "#000";
       var OFF = 1e5;
       ctx.shadowOffsetX = OFF;
-      [[clear.hard, EDGE], [clear.soft, FEATHER]].forEach(function (set) {
+      [[clear.hard, EDGE, RADIUS], [clear.soft, FEATHER, 0]].forEach(function (set) {
         var f = set[1], e = f / 2;
         ctx.shadowBlur = f * dpr;
         set[0].forEach(function (b) {
           if (b[3] + f < top || b[1] - f > top + h) return;
-          ctx.fillRect((b[0] - e) * dpr - OFF, (b[1] - e - top) * dpr, (b[2] - b[0] + 2 * e) * dpr, (b[3] - b[1] + 2 * e) * dpr);
+          var x = (b[0] - e) * dpr - OFF, y = (b[1] - e - top) * dpr, w = (b[2] - b[0] + 2 * e) * dpr, hh = (b[3] - b[1] + 2 * e) * dpr;
+          var r = Math.min(set[2] * dpr, w / 2, hh / 2);
+          ctx.beginPath();
+          ctx.moveTo(x + r, y);
+          ctx.arcTo(x + w, y, x + w, y + hh, r); ctx.arcTo(x + w, y + hh, x, y + hh, r);
+          ctx.arcTo(x, y + hh, x, y, r); ctx.arcTo(x, y, x + w, y, r);
+          ctx.closePath(); ctx.fill();
         });
       });
       layer.appendChild(cv);
