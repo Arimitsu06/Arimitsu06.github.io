@@ -1,6 +1,6 @@
 /* ==========================================================================
    Background: watercolor washes with pen-and-ink, drawn behind the whole page
-   and faded out around blocks of text. Random on every load.
+   and cut away around blocks of text. Random on every load.
 
    Each wash is a polygon deformed by recursive midpoint displacement, then
    ~20 further-deformed copies are laid down at a few percent opacity, so the
@@ -17,7 +17,7 @@
   var heroCanvas = hero && hero.querySelector("canvas.particles");
   var STRIP = 1024;    // page is drawn on canvases this tall, px
   var MARGIN = 26;     // clear space kept around blocks of text, px
-  var FEATHER = 28;    // how softly the pattern fades out at that edge, px
+  var FEATHER = 28;    // how softly the pattern fades out above the protein caption, px
   var JOIN_X = 140;    // text this close side by side is one block, px
   var JOIN_Y = 180;    // text this close in the same column is one block, px
   var TAU = Math.PI * 2;
@@ -208,7 +208,7 @@
         }
       }
     }
-    return walls.concat(parts.map(function (p) { return [p[0] - MARGIN, p[1] - MARGIN, p[2] + MARGIN, p[3] + MARGIN]; }));
+    return { soft: walls, hard: parts.map(function (p) { return [p[0] - MARGIN, p[1] - MARGIN, p[2] + MARGIN, p[3] + MARGIN]; }) };
   }
 
   /* ---------------- drawing ---------------- */
@@ -233,15 +233,22 @@
       ctx.setTransform(dpr, 0, 0, dpr, 0, -top * dpr);
       draw(ctx, top, top + h);
 
-      // Fade the pattern out around text: erase each clear area through a blurred
-      // shadow (the shape itself is drawn far off-canvas, only its shadow lands)
+      // Clear the pattern away from text with a hard edge
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.globalCompositeOperation = "destination-out";
-      ctx.fillStyle = ctx.shadowColor = "#000";
+      ctx.fillStyle = "#000";
+      clear.hard.forEach(function (b) {
+        if (b[3] < top || b[1] > top + h) return;
+        ctx.fillRect(b[0] * dpr, (b[1] - top) * dpr, (b[2] - b[0]) * dpr, (b[3] - b[1]) * dpr);
+      });
+      // ...except above the protein caption, where it fades out softly: erase
+      // through a blurred shadow (the shape is drawn far off-canvas, only its
+      // shadow lands)
+      ctx.shadowColor = "#000";
       ctx.shadowBlur = FEATHER * dpr;
       var OFF = 1e5;
       ctx.shadowOffsetX = OFF;
-      clear.forEach(function (b) {
+      clear.soft.forEach(function (b) {
         if (b[3] + FEATHER < top || b[1] - FEATHER > top + h) return;
         var e = FEATHER / 2;
         ctx.fillRect((b[0] - e) * dpr - OFF, (b[1] - e - top) * dpr, (b[2] - b[0] + 2 * e) * dpr, (b[3] - b[1] + 2 * e) * dpr);
