@@ -6,3 +6,5 @@ _site/
 vendor/
 Gemfile.lock
 .DS_Store
+_tools/hcn_pes_parts/
+__pycache__/

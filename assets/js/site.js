@@ -55,7 +55,7 @@
     this.fit = parseFloat(canvas.dataset.fit) || 0.8;
     this.intro = canvas.dataset.intro === "true" && !reduceMotion;
     // Cursor behavior: "repel" (default) scatters particles, "attract" pulls them
-    // in, "pulse" sends purple shockwaves out from the cursor every few seconds.
+    // in, "pulse" sends accent-colored shockwaves out from the cursor every few seconds.
     this.mode = canvas.dataset.mode || "repel";
     // "flow": each particle drifts off in its own random direction and back
     this.flow = canvas.dataset.flow === "true" && !reduceMotion;

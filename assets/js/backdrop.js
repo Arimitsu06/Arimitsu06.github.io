@@ -3,7 +3,7 @@
    of text. Each page picks one with `pattern:` in its front matter; any page can
    preview another with ?pattern=pes|md|ultrasound|dendro|nn|spectra|flow|contours|lattice|halftone
    (or ?pattern=cracks, which sketch.js draws).
-     pes        a potential energy surface: contours, optimizer runs, reaction paths
+     pes        the real HCN/HNC potential energy surface (assets/data/hcn_pes.json)
      md         molecular dynamics: a Lennard-Jones fluid, trails, atoms, bonds
      ultrasound B-mode ultrasound fans: scan lines, depth ticks, banded speckle
      dendro     clustering dendrograms growing in from both page edges
@@ -90,7 +90,7 @@
     var SEP = 9, STEP = 2, CELL = SEP / 2, cols = Math.ceil(W / CELL), rows = Math.ceil(H / CELL);
     var taken = new Uint8Array(cols * rows), lines = [];
     var stops = dark() ? [[110, 150, 235], [170, 140, 255], [236, 128, 160]]
-                       : [[38, 72, 150], [106, 61, 240], [205, 80, 120]];
+                       : [[38, 72, 150], [214, 92, 12], [205, 80, 120]];
     var tint = rand() * 1000;
     function angle(x, y) { return fbm(noise, x / 420, y / 420, 3) * Math.PI * 2.2; }
     function free(x, y, d) {
@@ -142,149 +142,141 @@
     };
   };
 
-  // A potential energy surface: wells and barriers drawn as iso-energy contours,
-  // optimizer runs sliding (with momentum) into the minima with a dot at every
-  // iterate, rings at the minima, and bead-string reaction paths over the saddle
-  // between neighbouring minima
-  PATTERNS.pes = function (W, H, rand, noise) {
-    var wells = [], n = Math.max(10, Math.round(W * H / 110000));
-    for (var i = 0; i < n; i++) {
-      var deep = rand() < 0.75, s = 90 + rand() * 150, r = 0.5 + rand() * 0.9, th = rand() * Math.PI;
-      wells.push({ x: rand() * W, y: rand() * H, a: deep ? -(0.6 + rand() * 0.6) : 0.35 + rand() * 0.4,
-                   c: Math.cos(th), s: Math.sin(th), ix: 1 / (s * s), iy: 1 / (s * s * r * r) });
+  // The HCN <-> HNC potential energy surface (real data: _tools/hcn_pes.py, a
+  // relaxed PBE0/def2-TZVP scan in Jacobi coordinates), drawn in real space the
+  // way the textbook figure is: CN lies along the middle with C on the left and
+  // N on the right, and each contour is where the H atom's energy is constant.
+  // HCN is the well off the carbon end, HNC the well off the nitrogen end, the
+  // transition state sits above the bond. The surface is symmetric about the CN
+  // axis, so only the upper half is drawn. On top: the minimum energy path as a
+  // bead string, distance rings, the molecule itself, and hover labels for the
+  // stationary points.
+  var PES_DATA = null;
+  PATTERNS.pes = function (W, H, rand, noise, page) {
+    var d = PES_DATA;
+    if (!d) return function () {};
+    var D = dark(), Rs = d.R, Ts = d.theta, E = d.E, nR = Rs.length, nT = Ts.length;
+    var R0 = Rs[0], R1 = Rs[nR - 1], dR = Rs[1] - Rs[0], dT = Ts[1] - Ts[0];
+    var MASS_C = 12.0, MASS_N = 14.003074, rCN = 1.16;
+    // The surface is mirror-symmetric about the CN axis, so draw the upper half:
+    // the axis sits just above the first section, the figure rises into the gap
+    // under the opening screen's caption
+    var cy = page.floor - 34, cx = W / 2;                   // CN centre of mass
+    var s = Math.max(70, Math.min(200, (cy - page.anchor - 8) / 2.45, W / 6));   // px per angstrom
+    // energy (kcal/mol, relative to HCN) at a page point, by bilinear interpolation
+    function energyAt(px, py) {
+      var x = (px - cx) / s, y = (py - cy) / s, R = Math.hypot(x, y);
+      if (R < R0 || R > R1) return NaN;
+      var th = Math.atan2(Math.abs(y), -x) * 180 / Math.PI;   // 0 deg = off the carbon end
+      var i = Math.min(nR - 2, Math.floor((R - R0) / dR)), j = Math.min(nT - 2, Math.floor(th / dT));
+      var u = (R - Rs[i]) / dR, v = (th - Ts[j]) / dT;
+      return (E[i][j] * (1 - v) + E[i][j + 1] * v) * (1 - u) + (E[i + 1][j] * (1 - v) + E[i + 1][j + 1] * v) * u;
     }
-    function V(x, y) {
-      var v = 0.08 * noise(x / 300, y / 300);
-      for (var k = 0; k < wells.length; k++) {
-        var w = wells[k], dx = x - w.x, dy = y - w.y;
-        var u = dx * w.c + dy * w.s, t = -dx * w.s + dy * w.c, q = u * u * w.ix + t * t * w.iy;
-        if (q < 12) v += w.a * Math.exp(-q);
-      }
-      return v;
+    function toPage(R, th, up) {
+      var t = th * Math.PI / 180;
+      return [cx - R * Math.cos(t) * s, cy + (up ? -1 : 1) * R * Math.sin(t) * s];
     }
-    function grad(x, y) { return [(V(x + 1, y) - V(x - 1, y)) / 2, (V(x, y + 1) - V(x, y - 1)) / 2]; }
 
-    // Iso-energy contours
-    var CELL = 8, STEP = 0.075, cols = Math.ceil(W / CELL) + 1, rows = Math.ceil(H / CELL) + 1;
-    var f = new Float32Array(cols * rows), lo = Infinity;
-    for (var r0 = 0; r0 < rows; r0++) for (var c0 = 0; c0 < cols; c0++) {
-      var v0 = V(c0 * CELL, r0 * CELL); f[r0 * cols + c0] = v0; if (v0 < lo) lo = v0;
-    }
-    var segs = [];   // x1,y1,x2,y2,depth(0..1)
+    // contours on a pixel grid around the figure
+    var CELL = 5, x0 = Math.max(0, cx - R1 * s), y0 = Math.max(0, cy - R1 * s);
+    var cols = Math.ceil((Math.min(W, cx + R1 * s) - x0) / CELL) + 1, rows = Math.ceil((cy + 2 - y0) / CELL) + 1;
+    var f = new Float32Array(cols * rows);
+    for (var r = 0; r < rows; r++) for (var c = 0; c < cols; c++) f[r * cols + c] = energyAt(x0 + c * CELL, y0 + r * CELL);
+    var STEP = 5, TOP = 110, segs = [];
     function at(a, b, va, vb, lv) { return a + (b - a) * (lv - va) / (vb - va); }
-    for (var rr = 0; rr < rows - 1; rr++) for (var cc = 0; cc < cols - 1; cc++) {
-      var a = f[rr * cols + cc], b = f[rr * cols + cc + 1], d = f[(rr + 1) * cols + cc], e = f[(rr + 1) * cols + cc + 1];
-      var x = cc * CELL, y = rr * CELL;
-      for (var m = Math.ceil(Math.min(a, b, d, e) / STEP); m * STEP <= Math.max(a, b, d, e); m++) {
+    for (r = 0; r < rows - 1; r++) for (c = 0; c < cols - 1; c++) {
+      var a = f[r * cols + c], b = f[r * cols + c + 1], e = f[(r + 1) * cols + c], g = f[(r + 1) * cols + c + 1];
+      if (isNaN(a + b + e + g)) continue;
+      var x = x0 + c * CELL, y = y0 + r * CELL;
+      for (var m = Math.max(1, Math.ceil(Math.min(a, b, e, g) / STEP)); m * STEP <= Math.min(TOP, Math.max(a, b, e, g)); m++) {
         var lv = m * STEP, p = [];
-        if (Math.abs(lv) < STEP / 2) continue;   // skip the flat "sea level"
         if ((a < lv) !== (b < lv)) p.push(at(x, x + CELL, a, b, lv), y);
-        if ((b < lv) !== (e < lv)) p.push(x + CELL, at(y, y + CELL, b, e, lv));
-        if ((d < lv) !== (e < lv)) p.push(at(x, x + CELL, d, e, lv), y + CELL);
-        if ((a < lv) !== (d < lv)) p.push(x, at(y, y + CELL, a, d, lv));
-        var depth = Math.max(0, Math.min(1, lv / lo));
-        if (p.length >= 4) segs.push(p[0], p[1], p[2], p[3], depth);
-        if (p.length === 8) segs.push(p[4], p[5], p[6], p[7], depth);
+        if ((b < lv) !== (g < lv)) p.push(x + CELL, at(y, y + CELL, b, g, lv));
+        if ((e < lv) !== (g < lv)) p.push(at(x, x + CELL, e, g, lv), y + CELL);
+        if ((a < lv) !== (e < lv)) p.push(x, at(y, y + CELL, a, e, lv));
+        if (p.length >= 4) segs.push(p[0], p[1], p[2], p[3], lv);
+        if (p.length === 8) segs.push(p[4], p[5], p[6], p[7], lv);
       }
     }
 
-    // Optimizer runs: gradient descent with momentum from random starts
-    var runs = [], minima = [], tries = Math.round(W * H / 22000);
-    for (var k = 0; k < tries; k++) {
-      var px = rand() * W, py = rand() * H, vx = 0, vy = 0, pts = [px, py];
-      if (V(px, py) > -0.06) continue;   // start somewhere on a slope, not out on the flats
-      for (var it = 0; it < 220; it++) {
-        var g = grad(px, py);
-        vx = 0.82 * vx - 2600 * g[0]; vy = 0.82 * vy - 2600 * g[1];
-        var sp = Math.hypot(vx, vy);
-        if (sp > 14) { vx *= 14 / sp; vy *= 14 / sp; }
-        px += vx; py += vy;
-        if (px < 0 || py < 0 || px > W || py > H) break;
-        pts.push(px, py);
-        if (sp < 0.15 && it > 10) break;
-      }
-      if (pts.length < 12) continue;
-      runs.push(pts);
-      var ex = pts[pts.length - 2], ey = pts[pts.length - 1];
-      if (!minima.some(function (q) { return Math.hypot(q[0] - ex, q[1] - ey) < 30; })) minima.push([ex, ey]);
-    }
-
-    // Reaction paths: relax a string of beads between neighbouring minima
-    var paths = [];
-    minima.forEach(function (p, i) {
-      var best = null, bd = 420;
-      minima.forEach(function (q, j) {
-        if (j <= i) return;
-        var dd = Math.hypot(q[0] - p[0], q[1] - p[1]);
-        if (dd < bd && dd > 90) { bd = dd; best = q; }
-      });
-      if (!best || rand() < 0.35) return;
-      var N = 14, bx = [], by = [];
-      for (var t = 0; t <= N; t++) { bx.push(p[0] + (best[0] - p[0]) * t / N); by.push(p[1] + (best[1] - p[1]) * t / N); }
-      for (var iter = 0; iter < 80; iter++) {
-        for (t = 1; t < N; t++) {
-          var tx = bx[t + 1] - bx[t - 1], ty = by[t + 1] - by[t - 1], tl = Math.hypot(tx, ty) || 1;
-          tx /= tl; ty /= tl;
-          var g2 = grad(bx[t], by[t]), along = g2[0] * tx + g2[1] * ty;
-          bx[t] -= 900 * (g2[0] - along * tx); by[t] -= 900 * (g2[1] - along * ty);
-        }
-        // keep the beads evenly spaced along the string
-        var L = [0];
-        for (t = 1; t <= N; t++) L.push(L[t - 1] + Math.hypot(bx[t] - bx[t - 1], by[t] - by[t - 1]));
-        var nx = [bx[0]], ny = [by[0]], s = 1;
-        for (t = 1; t < N; t++) {
-          var want = L[N] * t / N;
-          while (L[s] < want) s++;
-          var u2 = (want - L[s - 1]) / ((L[s] - L[s - 1]) || 1);
-          nx.push(bx[s - 1] + (bx[s] - bx[s - 1]) * u2); ny.push(by[s - 1] + (by[s] - by[s - 1]) * u2);
-        }
-        nx.push(bx[N]); ny.push(by[N]); bx = nx; by = ny;
-      }
-      paths.push({ x: bx, y: by });
+    var path = d.path.map(function (q) { return toPage(q[0], q[1], true); });
+    var pts0 = d.points.map(function (q) {
+      var xy = toPage(q.R, q.theta, true);
+      return { x: xy[0], y: xy[1], name: q.name, E: q.E };
     });
+    var mC = MASS_C + MASS_N, atomC = [cx - rCN * MASS_N / mC * s, cy], atomN = [cx + rCN * MASS_C / mC * s, cy];
 
-    var D = dark();
-    var cHi = D ? [120, 130, 200] : [70, 84, 150], cLo = D ? [176, 150, 255] : [106, 61, 240];
-    var cRun = D ? "rgba(236,128,160,0.7)" : "rgba(205,70,110,0.65)";
-    var cMin = D ? "rgba(190,170,255,0.85)" : "rgba(106,61,240,0.75)";
-    var cPath = D ? "rgba(236,190,96,0.85)" : "rgba(200,132,30,0.8)";
-    return function (ctx, top, bottom) {
+    var hi = D ? [120, 130, 170] : [96, 104, 140], lo = D ? [255, 140, 60] : [214, 92, 12];
+    var ink = D ? [220, 215, 235] : [40, 36, 60], teal = D ? [79, 195, 192] : [23, 122, 125];
+    var draw = function (ctx, top, bottom) {
+      if (cy < top || cy - R1 * s > bottom) return;
+      ctx.save();
+      ctx.beginPath(); ctx.rect(0, cy - R1 * s - 4, W, R1 * s + 16); ctx.clip();
       ctx.lineCap = "round"; ctx.lineJoin = "round";
-      // contours, in a few depth bands so deeper rings read darker
-      for (var band = 0; band < 4; band++) {
-        ctx.strokeStyle = rgba(mix(cHi, cLo, band / 3), D ? 0.3 + band * 0.1 : 0.3 + band * 0.1);
-        ctx.lineWidth = 0.7 + band * 0.12;
+      // distance rings
+      ctx.strokeStyle = rgba(ink, 0.16); ctx.lineWidth = 0.8; ctx.setLineDash([2, 5]);
+      [1, 2].forEach(function (R) { ctx.beginPath(); ctx.arc(cx, cy, R * s, Math.PI, TAU); ctx.stroke(); });
+      ctx.setLineDash([]);
+      // the CN axis (theta = 0 / 180 deg) as a baseline
+      ctx.beginPath(); ctx.moveTo(cx - R1 * s, cy); ctx.lineTo(cx + R1 * s, cy); ctx.stroke();
+      ctx.fillStyle = rgba(ink, 0.45); ctx.font = "11px " + getComputedStyle(root).getPropertyValue("--sans");
+      ctx.textAlign = "center";
+      ctx.fillText("1 Å", cx, cy - 1 * s - 4);
+      ctx.fillText("2 Å", cx, cy - 2 * s - 4);
+      ctx.textAlign = "start";
+      // contours: deeper energies darker and more orange; every 25 kcal/mol bolder
+      for (var band = 0; band < 5; band++) {
+        var t = band / 4;
+        ctx.strokeStyle = rgba(mix(lo, hi, t), (D ? 0.62 : 0.58) - t * 0.3);
+        ctx.lineWidth = 0.75;
         ctx.beginPath();
         for (var i = 0; i < segs.length; i += 5) {
-          if (Math.min(3, (segs[i + 4] * 4) | 0) !== band) continue;
-          if (segs[i + 1] < top - CELL || segs[i + 1] > bottom + CELL) continue;
+          var lv = segs[i + 4];
+          if (Math.min(4, Math.floor(lv / (TOP / 5))) !== band || lv % 25 === 0) continue;
           ctx.moveTo(segs[i], segs[i + 1]); ctx.lineTo(segs[i + 2], segs[i + 3]);
         }
         ctx.stroke();
       }
-      // optimizer runs
-      ctx.strokeStyle = cRun; ctx.fillStyle = cRun; ctx.lineWidth = 0.8;
-      runs.forEach(function (p) {
-        ctx.beginPath(); ctx.moveTo(p[0], p[1]);
-        for (var i = 2; i < p.length; i += 2) ctx.lineTo(p[i], p[i + 1]);
+      ctx.strokeStyle = rgba(lo, D ? 0.8 : 0.75); ctx.lineWidth = 1.3; ctx.beginPath();
+      for (i = 0; i < segs.length; i += 5) {
+        if (segs[i + 4] % 25 !== 0) continue;
+        ctx.moveTo(segs[i], segs[i + 1]); ctx.lineTo(segs[i + 2], segs[i + 3]);
+      }
+      ctx.stroke();
+      // minimum energy path
+      ctx.strokeStyle = ctx.fillStyle = rgba(ink, D ? 0.75 : 0.7); ctx.lineWidth = 1.1; ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.moveTo(path[0][0], path[0][1]);
+      for (i = 1; i < path.length; i++) ctx.lineTo(path[i][0], path[i][1]);
+      ctx.stroke(); ctx.setLineDash([]);
+      for (i = 2; i < path.length - 2; i += 3) { ctx.beginPath(); ctx.arc(path[i][0], path[i][1], 2, 0, TAU); ctx.fill(); }
+      // the molecule
+      ctx.strokeStyle = rgba(ink, 0.55); ctx.lineWidth = 1;
+      [-2.2, 0, 2.2].forEach(function (o) { ctx.beginPath(); ctx.moveTo(atomC[0], atomC[1] + o); ctx.lineTo(atomN[0], atomN[1] + o); ctx.stroke(); });
+      [[atomC, "C"], [atomN, "N"]].forEach(function (q) {
+        ctx.fillStyle = D ? "#0d0c10" : "#f6f4ef"; ctx.beginPath(); ctx.arc(q[0][0], q[0][1], 9, 0, TAU); ctx.fill();
+        ctx.strokeStyle = rgba(ink, 0.7); ctx.stroke();
+        ctx.fillStyle = rgba(ink, 0.85); ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText(q[1], q[0][0], q[0][1] + 0.5);
+      });
+      ctx.textAlign = "start"; ctx.textBaseline = "alphabetic";
+      // stationary points
+      pts0.forEach(function (q) {
+        ctx.strokeStyle = rgba(q.name === "TS" ? ink : lo, 0.9); ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        if (q.name === "TS") { ctx.moveTo(q.x - 5, q.y - 5); ctx.lineTo(q.x + 5, q.y + 5); ctx.moveTo(q.x + 5, q.y - 5); ctx.lineTo(q.x - 5, q.y + 5); }
+        else ctx.arc(q.x, q.y, 5.5, 0, TAU);
         ctx.stroke();
-        for (i = 0; i < p.length; i += 4) { ctx.beginPath(); ctx.arc(p[i], p[i + 1], 1.3, 0, TAU); ctx.fill(); }
+        ctx.fillStyle = rgba(ink, 0.7);
+        ctx.fillText(q.name === "TS" ? "TS‡" : q.name, q.x + 9, q.y - 8);
       });
-      // reaction paths
-      ctx.strokeStyle = cPath; ctx.fillStyle = cPath; ctx.lineWidth = 1; ctx.setLineDash([3, 4]);
-      paths.forEach(function (q) {
-        ctx.beginPath(); ctx.moveTo(q.x[0], q.y[0]);
-        for (var i = 1; i < q.x.length; i++) ctx.lineTo(q.x[i], q.y[i]);
-        ctx.stroke();
-      });
-      ctx.setLineDash([]);
-      paths.forEach(function (q) {
-        for (var i = 1; i < q.x.length - 1; i++) { ctx.beginPath(); ctx.arc(q.x[i], q.y[i], 2.1, 0, TAU); ctx.fill(); }
-      });
-      // minima
-      ctx.strokeStyle = cMin; ctx.lineWidth = 1.2;
-      minima.forEach(function (q) { ctx.beginPath(); ctx.arc(q[0], q[1], 4.5, 0, TAU); ctx.stroke(); });
+      ctx.restore();
     };
+    draw.hotspots = pts0.map(function (q) {
+      return { x: q.x, y: q.y, title: q.name === "TS" ? "Transition state" : q.name,
+               detail: q.name === "HCN" ? "0 kcal/mol (reference)" : "+" + q.E.toFixed(1) + " kcal/mol above HCN" };
+    });
+    draw.caption = { text: d.reaction + " · " + d.method + " · " + d.source, x: cx, y: cy + 10 };
+    return draw;
   };
 
   // B-mode ultrasound frames: sector fans of faint scan lines with depth ticks,
@@ -363,7 +355,7 @@
   PATTERNS.md = function (W, H, rand, noise) {
     var D = dark(), sim = mdCache && mdCache.W === W && mdCache.H === H ? mdCache : (mdCache = runMD(W, H, rand));
     var parts = sim.parts, bonds = sim.bonds, STEPS = sim.STEPS;
-    var colors = D ? [[176, 150, 255], [110, 200, 196], [236, 180, 96]] : [[106, 61, 240], [30, 120, 125], [204, 130, 30]];
+    var colors = D ? [[255, 140, 60], [110, 200, 196], [236, 180, 96]] : [[214, 92, 12], [30, 120, 125], [204, 130, 30]];
     var cBond = D ? "rgba(220,215,235,0.35)" : "rgba(40,36,60,0.3)";
     return function (ctx, top, bottom) {
       ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.lineWidth = 1;
@@ -540,7 +532,7 @@
       nets.push({ top: y - 10, bottom: y + h + 10, layers: layers, edges: edges });
       y += h + 30 + rand() * 60;
     }
-    var pos = D ? [176, 150, 255] : [106, 61, 240], neg = D ? [236, 180, 96] : [204, 130, 30];
+    var pos = D ? [255, 140, 60] : [214, 92, 12], neg = D ? [236, 180, 96] : [204, 130, 30];
     var ink = D ? [220, 215, 235] : [40, 36, 60];
     var paper = parseHex(getComputedStyle(root).getPropertyValue("--bg").trim());
     return function (ctx, top, bottom) {
@@ -572,8 +564,8 @@
   // below a cut coloured by cluster, a dashed line where the cut falls
   PATTERNS.dendro = function (W, H, rand, noise) {
     var D = dark(), LEAF = 9, trees = [];
-    var colors = D ? [[176, 150, 255], [110, 200, 196], [236, 180, 96], [236, 128, 160]]
-                   : [[106, 61, 240], [30, 120, 125], [196, 122, 24], [205, 70, 110]];
+    var colors = D ? [[255, 140, 60], [110, 200, 196], [236, 180, 96], [236, 128, 160]]
+                   : [[214, 92, 12], [30, 120, 125], [196, 122, 24], [205, 70, 110]];
     var grey = D ? [200, 196, 214] : [70, 66, 86];
     function grow(lo, hi) {
       var n = hi - lo;
@@ -653,7 +645,7 @@
       }
       traces.push({ y0: y0, pts: pts, tint: t / (H / GAP) });
     }
-    var stops = D ? [[176, 150, 255], [110, 200, 196], [236, 180, 96]] : [[88, 60, 170], [34, 116, 130], [196, 120, 36]];
+    var stops = D ? [[255, 140, 60], [110, 200, 196], [236, 180, 96]] : [[88, 60, 170], [34, 116, 130], [196, 120, 36]];
     var bg = getComputedStyle(root).getPropertyValue("--bg").trim();
     return function (ctx, top, bottom) {
       ctx.lineWidth = 1.1; ctx.lineJoin = "round";
@@ -874,7 +866,11 @@
     lastW = W; lastH = H; lastTheme = root.getAttribute("data-theme");
     var dpr = Math.min(window.devicePixelRatio || 1, 2);
     var rand = rng32(seed), noise = makeNoise(rand);
-    var draw = PATTERNS[name](W, H, rand, noise);
+    // where the opening screen's caption ends, for patterns that anchor to it
+    var cap = hero && hero.querySelector(".hero-structures"), anchorEl = cap && !cap.hidden ? cap : hero;
+    var page = { anchor: anchorEl ? anchorEl.getBoundingClientRect().bottom + window.scrollY : 240,
+                 floor: main.getBoundingClientRect().top + window.scrollY };
+    var draw = PATTERNS[name](W, H, rand, noise, page);
     var clear = clearRects();
 
     layer.style.width = W + "px";
@@ -903,8 +899,41 @@
       });
       layer.appendChild(cv);
     }
+    // Labels a pattern wants: hover spots (only where the pattern isn't faded
+    // out) and a caption
+    function covered(x, y) { return clear.some(function (b) { return x > b[0] && x < b[2] && y > b[1] && y < b[3]; }); }
+    hotspots = (draw.hotspots || []).filter(function (h) { return !covered(h.x, h.y); });
+    if (draw.caption && !covered(draw.caption.x, draw.caption.y)) {
+      var note = document.createElement("p");
+      note.className = "sketch-caption";
+      note.textContent = draw.caption.text;
+      note.style.left = draw.caption.x + "px"; note.style.top = draw.caption.y + "px";
+      layer.appendChild(note);
+    }
     if (first) { first = false; layer.classList.add("sketch-in"); }
   }
+
+  // Hover labels for a pattern's hotspots (the layer itself ignores the pointer)
+  var hotspots = [], tip = null;
+  document.addEventListener("pointermove", function (e) {
+    if (!hotspots.length) return;
+    var x = e.clientX + window.scrollX, y = e.clientY + window.scrollY, hit = null;
+    hotspots.forEach(function (h) { if (Math.hypot(h.x - x, h.y - y) < 16) hit = h; });
+    if (hit && !tip) {
+      tip = document.createElement("div");
+      tip.className = "protein-tip";
+      tip.setAttribute("aria-hidden", "true");
+      tip.innerHTML = '<span class="tip-name"></span><span class="tip-id"></span>';
+      document.body.appendChild(tip);
+    }
+    if (!tip) return;
+    if (hit) {
+      tip.firstChild.textContent = hit.title;
+      tip.lastChild.textContent = hit.detail;
+      tip.style.transform = "translate(" + (e.clientX + 14) + "px," + (e.clientY + 14) + "px)";
+    }
+    tip.classList.toggle("show", !!hit);
+  }, { passive: true });
 
   var timer;
   function schedule() {
@@ -918,6 +947,13 @@
   // Start once fonts are in (and, on the home page, once the protein and its
   // caption are laid out), so text is measured where it will actually sit
   var ready = [document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()];
+  if (name === "pes") {
+    var me = document.querySelector('script[src*="backdrop.js"]');
+    ready.push(fetch(new URL("../data/hcn_pes.json", me ? me.src : location.href))
+      .then(function (r) { return r.json(); })
+      .then(function (d) { PES_DATA = d; })
+      .catch(function () {}));
+  }
   if (heroCanvas) {
     ready.push(new Promise(function (r) {
       var cap = hero.querySelector(".hero-structures");

@@ -9,9 +9,9 @@
   --fg-soft: #bab8c4;
   --muted: #7c7a87;
   --line: rgba(236, 235, 240, 0.12);
-  --accent: #a68bff;
-  --accent-rgb: 166, 139, 255;
-  --pulse-rgb: 77, 148, 255;      /* cursor shockwaves on the opening name: blue at night… */
+  --accent: #ff6c0c;              /* Caltech orange */
+  --accent-rgb: 255, 108, 12;
+  --pulse-rgb: 79, 195, 192;      /* second highlight: teal */
   --grain: 0.07;
   --nav-bg: rgba(13, 12, 16, 0.62);
   /* Background sketch: grain colors (r g b, separated by /) */
@@ -19,7 +19,7 @@
 
   --serif: "Instrument Serif", "Iowan Old Style", Georgia, serif;   /* name + particles only */
   --sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
-  --mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;   /* code and PDB IDs only */
 
   --gutter: clamp(20px, 4vw, 56px);
   --ease: cubic-bezier(0.2, 0.7, 0.1, 1);
@@ -34,9 +34,9 @@
   --fg-soft: #46434f;
   --muted: #807c88;
   --line: rgba(22, 20, 28, 0.13);
-  --accent: #6a3df0;
-  --accent-rgb: 106, 61, 240;
-  --pulse-rgb: 224, 36, 58;
+  --accent: #c2500a;              /* Caltech orange, deepened to read as text on cream */
+  --accent-rgb: 194, 80, 10;
+  --pulse-rgb: 23, 122, 125;
   --grain: 0.05;
   --nav-bg: rgba(246, 244, 239, 0.66);
   --sand: 150 128 228 / 150 128 228 / 106 61 240 / 200 122 138 / 112 132 168 / 196 164 118;
@@ -119,10 +119,8 @@ em { font-style: italic; }
   background: none;
   color: inherit;
   cursor: pointer;
-  font-family: var(--mono);
-  font-size: 12px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-family: var(--sans);
+  font-size: 14px;
 }
 /* Sun by day; at night the rays draw in and a shadow slides over the disc
    to leave a crescent. Night is the default, day overrides. */
@@ -138,10 +136,8 @@ em { font-style: italic; }
 [data-theme="light"] .theme-toggle:hover .sunmoon { transform: rotate(22deg); }
 .topbar-nav a, .back {
   position: relative;
-  font-family: var(--mono);
-  font-size: 12px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-family: var(--sans);
+  font-size: 14px;
 }
 .topbar-nav a::after, .back::after {
   content: "";
@@ -178,13 +174,12 @@ em { font-style: italic; }
   width: min(92vw, 980px);
   margin: 0;
   text-align: center;
-  font-family: var(--mono);
-  font-size: 11.5px;
+  font-family: var(--sans);
+  font-size: 13px;
   line-height: 1.8;
-  letter-spacing: 0.03em;
   color: var(--muted);
 }
-.hero-structures .lead { display: block; text-transform: uppercase; letter-spacing: 0.08em; }
+.hero-structures .lead { display: block; }
 .hero-structures .item { white-space: nowrap; }
 .hero-structures .sep { margin: 0 0.3em; opacity: 0.5; }
 .hero-structures a { color: var(--fg-soft); border-bottom: 1px solid var(--line); transition: color 0.3s, border-color 0.3s; }
@@ -222,6 +217,8 @@ em { font-style: italic; }
 .sketch { position: absolute; top: 0; left: 0; z-index: -1; pointer-events: none; overflow: hidden; }
 .sketch canvas { position: absolute; left: 0; display: block; }
 .sketch-in { animation: sketch-in 1.2s var(--ease) both; }
+.sketch-caption { position: absolute; margin: 0; translate: -50% 0; white-space: nowrap; font-size: 12px; color: var(--muted); }
+.protein-tip .tip-id { white-space: nowrap; }
 @keyframes sketch-in { from { opacity: 0; } }
 
 /* ==========================================================================
@@ -253,13 +250,10 @@ em { font-style: italic; }
   transition: background-color 0.5s var(--ease);
 }
 .section-label {
-  font-family: var(--mono);
-  font-size: 12px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-family: var(--sans);
+  font-size: 14px;
   color: var(--fg-soft);
 }
-.section-label span { color: var(--muted); margin-right: 0.6em; }
 
 /* About */
 /* About: photo on the left, name + subtitle + text on the right */
@@ -297,10 +291,8 @@ em { font-style: italic; }
 }
 .about-sub {
   margin: 10px 0 0;
-  font-family: var(--mono);
-  font-size: 12px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-family: var(--sans);
+  font-size: 14px;
   color: var(--muted);
 }
 .about-text { margin-top: 28px; }
@@ -329,7 +321,7 @@ em { font-style: italic; }
 }
 .about-text p + p { margin-top: 1em; }
 .about-text em { color: var(--accent); }
-/* *words*{:.pulse} in the About text use the pulse color (red by day, blue at night) */
+/* *words*{:.pulse} in the About text use the second highlight color (teal) */
 .about-text em.pulse { color: rgb(var(--pulse-rgb)); }
 .about-text a { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.12em; }
 
@@ -341,10 +333,8 @@ em { font-style: italic; }
 }
 .facts div { border-top: 1px solid var(--line); padding-top: 14px; }
 .facts dt {
-  font-family: var(--mono);
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-family: var(--sans);
+  font-size: 13px;
   color: var(--muted);
   margin-bottom: 6px;
 }
@@ -362,10 +352,8 @@ em { font-style: italic; }
   transition: opacity 0.5s var(--ease);
 }
 .work-idx, .work-kind, .work-year {
-  font-family: var(--mono);
-  font-size: 12px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-family: var(--sans);
+  font-size: 14px;
   color: var(--muted);
 }
 .work-year { text-align: right; font-variant-numeric: tabular-nums; }
@@ -404,10 +392,8 @@ em { font-style: italic; }
 }
 .row-static { grid-template-columns: 9rem minmax(0, 1fr); }
 .row-when {
-  font-family: var(--mono);
-  font-size: 12px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-family: var(--sans);
+  font-size: 14px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -430,10 +416,8 @@ a.row:hover .row-arrow { transform: translateX(4px); color: var(--accent); }
 .more {
   display: inline-block;
   margin-top: 28px;
-  font-family: var(--mono);
-  font-size: 12px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-family: var(--sans);
+  font-size: 14px;
   color: var(--fg-soft);
 }
 .more:hover { color: var(--accent); }
@@ -475,9 +459,8 @@ a.row:hover .row-arrow { transform: translateX(4px); color: var(--accent); }
   border-top: 1px solid var(--line);
 }
 .research-when {
-  font-family: var(--mono);
-  font-size: 12px;
-  letter-spacing: 0.06em;
+  font-family: var(--sans);
+  font-size: 14px;
   color: var(--muted);
   padding-top: 0.6em;
 }
@@ -502,10 +485,8 @@ a.row:hover .row-arrow { transform: translateX(4px); color: var(--accent); }
   border-radius: 999px;
   border: 1px solid rgba(var(--accent-rgb), 0.45);
   color: var(--accent);
-  font-family: var(--mono);
-  font-size: 10.5px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-family: var(--sans);
+  font-size: 12px;
   vertical-align: 2px;
 }
 .research-summary { margin: 14px 0 0; max-width: 62ch; color: var(--fg-soft); line-height: 1.65; }
@@ -516,10 +497,8 @@ a.row:hover .row-arrow { transform: translateX(4px); color: var(--accent); }
   padding: 4px 10px;
   border-radius: 999px;
   border: 1px solid var(--line);
-  font-family: var(--mono);
-  font-size: 11px;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-family: var(--sans);
+  font-size: 13px;
   color: var(--muted);
 }
 .chip-link { color: var(--fg); border-color: rgba(var(--accent-rgb), 0.45); transition: background 0.3s, color 0.3s, border-color 0.3s; }
@@ -532,10 +511,8 @@ a.row:hover .row-arrow { transform: translateX(4px); color: var(--accent); }
 .page-head { max-width: 1100px; margin-bottom: clamp(64px, 12vh, 140px); }
 .page-kicker {
   margin: 0 0 22px;
-  font-family: var(--mono);
-  font-size: 12px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-family: var(--sans);
+  font-size: 14px;
   color: var(--muted);
 }
 .page-title {
@@ -597,10 +574,8 @@ a.row:hover .row-arrow { transform: translateX(4px); color: var(--accent); }
 .project:hover .project-media img { transform: scale(1.04); }
 .project-meta {
   margin: 0 0 14px;
-  font-family: var(--mono);
-  font-size: 12px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-family: var(--sans);
+  font-size: 14px;
   color: var(--muted);
 }
 .project-meta span { color: var(--accent); margin-right: 14px; }
