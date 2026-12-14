@@ -5,8 +5,9 @@
    Each wash is a polygon deformed by recursive midpoint displacement, then
    ~20 further-deformed copies are laid down at a few percent opacity, so the
    edges bleed and pool like wet pigment. Most get a pen outline, slightly
-   misregistered and left open; some get ink spatters; a few loose ink blots
-   land on their own.
+   misregistered and left open; some get spatters; a few loose blots land on
+   their own. Spatters and blots are the same paint as the nearest wash, just
+   more concentrated.
    ========================================================================== */
 (function () {
   var main = document.querySelector("main");
@@ -43,6 +44,8 @@
     return Math.sqrt(-2 * Math.log(Math.max(1e-12, rand()))) * Math.cos(TAU * rand());
   }
   function rgba(c, a) { return "rgba(" + c[0] + "," + c[1] + "," + c[2] + "," + a + ")"; }
+  // The same pigment, more concentrated: darker and a little richer
+  function deepen(c) { return c.map(function (v) { return Math.round(v * 0.72); }); }
   // Centres spread evenly over the page: a jittered grid with some cells skipped
   function scatter(W, H, rand, gap, skip) {
     var out = [];
@@ -102,18 +105,21 @@
         var ang = rand() * TAU, dist = R * (0.9 + rand() * 0.7);
         spat.push(p[0] + Math.cos(ang) * dist, p[1] + Math.sin(ang) * dist, 0.6 + Math.pow(rand(), 3) * 3);
       }
-      washes.push({ y: p[1], R: R * 1.8, layers: layers, color: PIGMENTS[(rand() * PIGMENTS.length) | 0],
+      washes.push({ x: p[0], y: p[1], R: R * 1.8, layers: layers, color: PIGMENTS[(rand() * PIGMENTS.length) | 0],
                     outline: outline, spat: spat, dbl: rand() < 0.3 });
     });
-    // Loose ink blots: a small ragged pool of ink with a few droplets thrown off
+    // Loose blots: a small ragged pool of paint with a few droplets thrown off,
+    // in the colour of the nearest wash
     scatter(W, H, rand, 300, 0.55).forEach(function (p) {
+      var near = null, nd = Infinity;
+      washes.forEach(function (w) { var d = Math.hypot(w.x - p[0], w.y - p[1]); if (d < nd) { nd = d; near = w; } });
       var R = 3 + Math.pow(rand(), 2) * 9, drops = [];
       for (var d = 0; d < 2 + rand() * 6; d++) {
         var ang = rand() * TAU, dist = R * (1.6 + rand() * 3);
         drops.push(p[0] + Math.cos(ang) * dist, p[1] + Math.sin(ang) * dist, 0.5 + rand() * R * 0.25);
       }
       blots.push({ y: p[1], R: R * 5, poly: flat(deform(blob(p[0], p[1], R, 8, 0.35, rand), 3, 0.5, rand)),
-                   drops: drops, a: 0.45 + rand() * 0.3 });
+                   drops: drops, a: 0.45 + rand() * 0.3, color: deepen(near ? near.color : PIGMENTS[0]) });
     });
 
     return function (ctx, top, bottom) {
@@ -130,12 +136,12 @@
             ctx.stroke();
           }
         }
-        ctx.fillStyle = rgba(INK, 0.45);
+        ctx.fillStyle = rgba(deepen(b.color), 0.55);
         for (var s = 0; s < b.spat.length; s += 3) { ctx.beginPath(); ctx.arc(b.spat[s], b.spat[s + 1], b.spat[s + 2], 0, TAU); ctx.fill(); }
       });
       blots.forEach(function (b) {
         if (b.y + b.R < top || b.y - b.R > bottom) return;
-        ctx.fillStyle = rgba(INK, b.a);
+        ctx.fillStyle = rgba(b.color, b.a);
         fillPoly(ctx, b.poly);
         for (var s = 0; s < b.drops.length; s += 3) { ctx.beginPath(); ctx.arc(b.drops[s], b.drops[s + 1], b.drops[s + 2], 0, TAU); ctx.fill(); }
       });
