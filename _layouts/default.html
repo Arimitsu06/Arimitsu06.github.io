@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="{{ '/assets/css/site.css' | relative_url }}?v={{ site.time | date: '%s' }}">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22><rect width=%2264%22 height=%2264%22 rx=%2214%22 fill=%22%230d0d0b%22/><circle cx=%2232%22 cy=%2232%22 r=%227%22 fill=%22%23ff6c0c%22/></svg>">
 </head>
-<body class="{{ page.body_class }}" id="top">
+<body class="{{ page.body_class }}" id="top" data-pattern="{{ page.pattern | default: 'watercolor' }}">
   <header class="topbar">
     <nav class="topbar-nav">
       <a href="{{ '/#about' | relative_url }}">About</a>
