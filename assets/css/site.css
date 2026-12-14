@@ -354,15 +354,15 @@ em { font-style: italic; }
 }
 .row-title {
   font-family: var(--sans);
-  font-size: clamp(19px, 1.7vw, 24px);
-  font-weight: 450;
-  line-height: 1.25;
-  letter-spacing: -0.015em;
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: -0.005em;
   transition: transform 0.6s var(--ease), color 0.4s var(--ease);
 }
-.row-org { font-family: var(--sans); font-size: 15px; color: var(--fg-soft); margin-left: 0.6em; }
+.row-org { font-family: var(--sans); font-size: 15px; font-weight: 400; color: var(--fg-soft); margin-left: 0.6em; }
 .row-org::before { content: "— "; color: var(--muted); }
-.row-sub { display: block; margin-top: 6px; font-family: var(--sans); font-size: 15px; line-height: 1.5; color: var(--muted); }
+.row-sub { display: block; margin-top: 6px; font-family: var(--sans); font-size: 15px; font-weight: 400; line-height: 1.5; color: var(--muted); }
 .row-sub em { font-family: var(--sans); font-style: italic; }
 .row-arrow { justify-self: end; color: var(--muted); transition: transform 0.5s var(--ease), color 0.4s; }
 a.row:hover .row-title { transform: translateX(12px); color: var(--accent); }
