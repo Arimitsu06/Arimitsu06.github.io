@@ -395,15 +395,19 @@
       q.vx = 0; q.vy = 0;
       var home = instant && folded;
       q.home = home; q.ssOn = home && q.ss > 0; q.f = q.ssOn ? 1 : 0;
+      if (q.ss === 0) q.le = home ? 1 : 0;
       if (q.seg >= 0) { segs[q.seg].c = home ? 1 : 0; segs[q.seg].phi = home ? 0 : segs[q.seg].theta; }
       q.x = home ? q.hx : q.ix; q.y = home ? q.hy : q.iy;
     });
     this.particles = ps;
     this.chains = meta;
     this.segs = segs;
+    this.proteinTick = null;
+    this.transT0 = null;
     this.step = Math.max(2, Math.round(spx * 2));
     this.radius = 0;
-    if (this.intro) { this.folded = false; this.transT0 = null; this.pendingFold = true; }
+    this.pendingFold = this.intro;
+    if (this.intro) this.folded = false;
   };
 
   // Click: fold <-> unfold. Works mid-animation; residues pick up from where they are.
@@ -433,10 +437,46 @@
   var PULSE_LIFE = 2400;   // ms
   var PULSE_BAND = 40;     // thickness of the wavefront that pushes particles
 
+  var PROTEIN_STEP_MS = 1000 / 60;
+  var PROTEIN_MAX_CATCH_UP_MS = 100;
+  var FOLD_SPEED = 1.8;
+  var DOCK_STEP = 0.036 * FOLD_SPEED;
+  var RIBBON_EASE = 1 - Math.pow(0.89, FOLD_SPEED);
+
   ParticleText.prototype.frame = function (t) {
-    var ctx = this.ctx, ps = this.particles, w = this.w, h = this.h;
     var rect = this.canvas.getBoundingClientRect();
     var mx = pointer.x - rect.left, my = pointer.y - rect.top;
+    if (!this.protein) { this.stepParticles(t, mx, my); return; }
+
+    // Catch the protein up to elapsed time in stable steps, then draw it once.
+    var tick = this.proteinTick == null ? t - PROTEIN_STEP_MS : this.proteinTick;
+    tick = Math.max(tick, t - PROTEIN_MAX_CATCH_UP_MS);
+    if (tick + PROTEIN_STEP_MS > t + 0.001 && !this.queuedToggle) return;
+
+    if (this.pendingFold) {
+      this.pendingFold = false;
+      this.intro = false;
+      this.folded = true;
+      this.transT0 = t + 100;
+    }
+    if (this.queuedToggle) {
+      this.queuedToggle = false;
+      this.toggleFold(t);
+    }
+    while (tick + PROTEIN_STEP_MS <= t + 0.001) {
+      tick += PROTEIN_STEP_MS;
+      this.stepParticles(tick, mx, my);
+    }
+    this.proteinTick = tick;
+
+    this.hoverGroup = this.findHover(mx, my);
+    this.ctx.clearRect(0, 0, this.w, this.h);
+    this.drawPulses(t);
+    this.drawProtein();
+  };
+
+  ParticleText.prototype.stepParticles = function (t, mx, my) {
+    var ctx = this.ctx, ps = this.particles, w = this.w, h = this.h;
     var R = this.radius, R2 = R * R;
     var s = this.size;
     var near = pointer.active && mx > -R && my > -R && mx < w + R && my < h + R;
@@ -462,20 +502,16 @@
     }
     var pulses = this.pulses;
     if (this.protein) {
-      // First frame after load: start folding from the stretched-out state
-      if (this.pendingFold) { this.pendingFold = false; this.intro = false; this.folded = true; this.transT0 = t + 300; }
-      // Toggle on the frame clock (event timestamps can run ahead of it)
-      if (this.queuedToggle) { this.queuedToggle = false; this.toggleFold(t); }
-      var segs = this.segs, folded = this.folded, since0 = this.transT0 == null ? 1e9 : t - this.transT0;
+      var segs = this.segs, folded = this.folded;
+      var since = this.transT0 == null ? Infinity : (t - this.transT0) * FOLD_SPEED;
       Object.keys(segs).forEach(function (id) {
         var g = segs[id], goal = g.c;
-        if (folded && since0 > g.cStart) goal = 1;
-        if (!folded && since0 > g.uStart) goal = 0;
-        g.c += Math.max(-0.036, Math.min(0.036, goal - g.c));
+        if (folded && since > g.cStart) goal = 1;
+        if (!folded && since > g.uStart) goal = 0;
+        g.c += Math.max(-DOCK_STEP, Math.min(DOCK_STEP, goal - g.c));
         var e = g.c * g.c * (3 - 2 * g.c);            // smoothstep
         g.e = e; g.phi = g.theta * (1 - e);
       });
-      var since = this.transT0 == null ? 1e9 : t - this.transT0;
       var spxF = this.spx, fl = this.floats;
       Object.keys(fl).forEach(function (k) {
         var f = fl[k], ph = f.ph, fr = f.fr;
@@ -484,22 +520,14 @@
         f.a = (Math.sin(t * fr[4] + ph[4]) + 0.4 * Math.sin(t * fr[5] * 2.7 + ph[5])) * 0.035;
         f.co = Math.cos(f.a); f.si = Math.sin(f.a);
       });
-      this.hoverGroup = this.findHover(mx, my);
     }
 
-    ctx.clearRect(0, 0, w, h);
-
-    // Rings first, so particles draw on top of them
-    for (var q = 0; q < pulses.length; q++) {
-      var pu = pulses[q], age = t - pu.t0, life = 1 - age / PULSE_LIFE;
-      ctx.beginPath();
-      ctx.arc(pu.x, pu.y, Math.max(0, age * PULSE_SPEED), 0, Math.PI * 2);
-      ctx.strokeStyle = rgba(palette.accent, 0.8 * life * life);
-      ctx.lineWidth = 2;
-      ctx.stroke();
+    if (!this.protein) {
+      ctx.clearRect(0, 0, w, h);
+      this.drawPulses(t);
     }
 
-    var calm = new Path2D(), hot = [];
+    var calm = this.protein ? null : new Path2D(), hot = [];
 
     for (var i = 0; i < ps.length; i++) {
       var p = ps[i];
@@ -518,14 +546,16 @@
             e /= wsum;
           } else {
             // A chain with no helices or strands: its own timer
-            var goal = this.folded ? (since > p.delay ? 1 : 0) : (since > p.udelay ? 0 : 1);
-            p.le = (p.le || 0) + Math.max(-0.036, Math.min(0.036, goal - (p.le || 0)));
+            var progress = p.le || 0;
+            var delay = this.folded ? p.delay : p.udelay;
+            if (since > delay) progress = Math.max(0, Math.min(1, progress + (this.folded ? DOCK_STEP : -DOCK_STEP)));
+            p.le = progress;
             e = p.le * p.le * (3 - 2 * p.le);
           }
           p.le2 = e;
           p.home = e > 0.995;
         }
-        p.f += ((p.ssOn ? 1 : 0) - p.f) * 0.11;   // ribbons widen/narrow as structure forms/melts
+        p.f += ((p.ssOn ? 1 : 0) - p.f) * RIBBON_EASE;   // ribbons widen/narrow as structure forms/melts
       }
       if (this.protein && !p.home) {
         var spx = this.spx;
@@ -619,7 +649,7 @@
       else calm.rect(p.x, p.y, s, s);
     }
 
-    if (this.protein) { this.constrainChains(); this.drawProtein(); return; }
+    if (this.protein) { this.constrainChains(); return; }
 
     ctx.fillStyle = rgba(palette.fg, 1);
     ctx.fill(calm);
@@ -627,6 +657,19 @@
       ctx.fillStyle = rgba(palette.accent, 0.35 + hot[n + 2] * 0.65);
       ctx.fillRect(hot[n], hot[n + 1], s, s);
     }
+  };
+
+  // Rings go underneath the particles and ribbons.
+  ParticleText.prototype.drawPulses = function (t) {
+    var ctx = this.ctx;
+    this.pulses.forEach(function (pulse) {
+      var age = t - pulse.t0, life = 1 - age / PULSE_LIFE;
+      ctx.beginPath();
+      ctx.arc(pulse.x, pulse.y, Math.max(0, age * PULSE_SPEED), 0, Math.PI * 2);
+      ctx.strokeStyle = rgba(palette.accent, 0.8 * life * life);
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    });
   };
 
   // Keep consecutive residues at bond length, so each chain moves as one
@@ -689,7 +732,7 @@
       return 0.5 * (2 * b + (-a + c) * u + (2 * a - 5 * b + 4 * c - e) * u2 + (-a + 3 * b - 3 * c + e) * u3);
     }
 
-    var sub = Math.max(3, Math.ceil(3.8 * spx / 2));
+    var sub = Math.max(3, Math.min(7, Math.ceil(3.8 * spx / 2)));
     this.chains.forEach(function (ch) {
       var S = [];
       for (var k = 0; k < ch.n - 1; k++) {
