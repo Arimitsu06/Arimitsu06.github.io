@@ -31,11 +31,130 @@
   function readPalette() {
     palette.fg = parseColor(cssVar("--fg"));
     palette.accent = parseColor(cssVar("--accent-rgb"));
-    palette.pulse = parseColor(cssVar("--pulse-rgb"));
   }
   function rgba(c, a) {
     return "rgba(" + Math.round(c[0]) + "," + Math.round(c[1]) + "," + Math.round(c[2]) + "," + a + ")";
   }
+
+  var HUE_BINS = 20;
+  var PROTEIN_LIGHTS = [28, 37, 46, 54, 62];
+  function proteinColor(bin, shade, opacity) {
+    var hue = (240 - (bin / (HUE_BINS - 1)) * 240).toFixed(0);
+    return "hsla(" + hue + ",66%," + PROTEIN_LIGHTS[shade] + "%," + opacity + ")";
+  }
+
+  var flowCanvas = document.querySelector(".flow-lines");
+  var FLOW_BAND_HEIGHT = 720;
+  var firstDrawnBand = -1;
+
+  function drawFlowBand(ctx, width, height, band) {
+    var wide = width > 760;
+    var gutter = Math.max(20, Math.min(56, width * 0.04));
+    var variation = Math.sin(band * 1.7);
+    var reach = band === 0
+      ? Math.min(400, gutter * 1.8 + Math.max(0, width - 760) * 0.5)
+      : gutter * (1.45 + variation * 0.3);
+    var bend = height * variation * 0.065;
+    var separation = Math.min(32, Math.max(12, reach * 0.1));
+    var opacity = wide ? 0.43 : 0.32;
+    var hueShift = Math.round(variation * 3);
+
+    function gradient(start, end, bins) {
+      var ink = ctx.createLinearGradient(0, height * start, 0, height * end);
+      bins.forEach(function (bin, index) {
+        var fade = index === 0 || index === bins.length - 1;
+        var hueBin = Math.min(HUE_BINS - 1, Math.max(0, bin + hueShift));
+        ink.addColorStop(index / (bins.length - 1), proteinColor(hueBin, 3, fade ? 0 : opacity));
+      });
+      return ink;
+    }
+
+    var right = new Path2D();
+    right.moveTo(width + reach * 0.2, height * 0.045);
+    right.bezierCurveTo(width - reach * 0.28, height * 0.08, width - reach * 1.2, height * 0.17 + bend,
+      width - reach * 0.84, height * 0.34 + bend);
+    right.bezierCurveTo(width - reach * 0.58, height * 0.45, width + reach * 0.13, height * 0.48,
+      width + reach * 0.2, height * 0.66);
+    ctx.strokeStyle = gradient(0.04, 0.55, [0, 2, 5, 8, 12, 15]);
+    ctx.stroke(right);
+
+    var left = new Path2D();
+    left.moveTo(-reach * 0.17, height * 0.31);
+    left.bezierCurveTo(reach * 0.1, height * 0.41, reach * 0.55, height * 0.49 - bend, reach * 0.4, height * 0.64 - bend);
+    left.bezierCurveTo(reach * 0.27, height * 0.78, -reach * 0.08, height * 0.86, -reach * 0.2, height * 0.99);
+    ctx.strokeStyle = gradient(0.31, 0.98, [6, 9, 13, 16, 19]);
+    ctx.stroke(left);
+
+    var lowerRight = new Path2D();
+    lowerRight.moveTo(width + gutter * 0.2, height * 0.53);
+    lowerRight.bezierCurveTo(width - gutter * 0.42, height * 0.59, width - gutter * 1.24, height * 0.69 + bend * 0.5,
+      width - gutter * 0.56, height * 0.81);
+    lowerRight.bezierCurveTo(width - gutter * 0.22, height * 0.89, width + gutter * 0.16, height * 0.92,
+      width + gutter * 0.3, height);
+    ctx.strokeStyle = gradient(0.52, 0.98, [9, 12, 15, 18, 19]);
+    ctx.stroke(lowerRight);
+
+    if (wide) {
+      var upperLeft = new Path2D();
+      upperLeft.moveTo(-gutter * 0.35, height * 0.08);
+      upperLeft.bezierCurveTo(gutter * 0.8, height * 0.12, gutter * 1.23, height * 0.22 - bend * 0.5,
+        gutter * 0.53, height * 0.3);
+      upperLeft.bezierCurveTo(gutter * 0.19, height * 0.35, -gutter * 0.15, height * 0.38, -gutter * 0.36, height * 0.45);
+      ctx.strokeStyle = gradient(0.08, 0.44, [0, 3, 6, 9, 12]);
+      ctx.stroke(upperLeft);
+
+      ctx.globalAlpha = 0.65;
+      ctx.save();
+      ctx.translate(separation, height * 0.035);
+      ctx.strokeStyle = gradient(0.04, 0.55, [2, 4, 7, 10, 13, 15]);
+      ctx.stroke(right);
+      ctx.restore();
+
+      ctx.translate(-separation, height * 0.025);
+      ctx.strokeStyle = gradient(0.31, 0.98, [8, 11, 14, 17, 19]);
+      ctx.stroke(left);
+    }
+  }
+
+  function visibleFlowBand() {
+    return Math.max(0, Math.floor(window.scrollY / FLOW_BAND_HEIGHT));
+  }
+
+  // Paint only the bands that can enter the viewport before the next scroll boundary.
+  function drawFlowLines() {
+    if (!flowCanvas) return;
+    var ctx = flowCanvas.getContext("2d");
+    var width = flowCanvas.parentElement.clientWidth;
+    if (!ctx || !width) return;
+
+    firstDrawnBand = visibleFlowBand();
+    var count = Math.ceil(window.innerHeight / FLOW_BAND_HEIGHT) + 1;
+    var height = count * FLOW_BAND_HEIGHT;
+    var dpr = Math.min(window.devicePixelRatio || 1, 1.5, 4096 / Math.max(width, height));
+    flowCanvas.style.top = (firstDrawnBand * FLOW_BAND_HEIGHT) + "px";
+    flowCanvas.style.height = height + "px";
+    flowCanvas.width = Math.round(width * dpr);
+    flowCanvas.height = Math.round(height * dpr);
+    ctx.setTransform(flowCanvas.width / width, 0, 0, flowCanvas.height / height, 0, 0);
+    ctx.lineWidth = 1.5;
+
+    for (var i = 0; i < count; i++) {
+      var band = firstDrawnBand + i;
+      ctx.save();
+      ctx.translate(0, i * FLOW_BAND_HEIGHT);
+      if (band % 2 === 1) {
+        ctx.translate(width, 0);
+        ctx.scale(-1, 1);
+      }
+      drawFlowBand(ctx, width, FLOW_BAND_HEIGHT, band);
+      ctx.restore();
+    }
+  }
+
+  drawFlowLines();
+  window.addEventListener("scroll", function () {
+    if (visibleFlowBand() !== firstDrawnBand) drawFlowLines();
+  }, { passive: true });
 
   /* ------------------------------------------------------------------------
      Particle text: draws text offscreen, samples it into a few thousand
@@ -280,8 +399,6 @@
       q.x = home ? q.hx : q.ix; q.y = home ? q.hy : q.iy;
     });
     this.particles = ps;
-    // Lets the background sketch measure the hero once it's laid out
-    document.dispatchEvent(new CustomEvent("particles:built"));
     this.chains = meta;
     this.segs = segs;
     this.step = Math.max(2, Math.round(spx * 2));
@@ -377,7 +494,7 @@
       var pu = pulses[q], age = t - pu.t0, life = 1 - age / PULSE_LIFE;
       ctx.beginPath();
       ctx.arc(pu.x, pu.y, Math.max(0, age * PULSE_SPEED), 0, Math.PI * 2);
-      ctx.strokeStyle = rgba(palette.pulse, 0.8 * life * life);
+      ctx.strokeStyle = rgba(palette.accent, 0.8 * life * life);
       ctx.lineWidth = 2;
       ctx.stroke();
     }
@@ -506,9 +623,8 @@
 
     ctx.fillStyle = rgba(palette.fg, 1);
     ctx.fill(calm);
-    var hotColor = this.mode === "pulse" ? palette.pulse : palette.accent;
     for (var n = 0; n < hot.length; n += 3) {
-      ctx.fillStyle = rgba(hotColor, 0.35 + hot[n + 2] * 0.65);
+      ctx.fillStyle = rgba(palette.accent, 0.35 + hot[n + 2] * 0.65);
       ctx.fillRect(hot[n], hot[n + 1], s, s);
     }
   };
@@ -541,7 +657,7 @@
   // each residue's real ribbon direction (so helix turns go edge-on at the sides),
   // strands end in arrowheads, loops are thin tubes. Shading uses the ribbon
   // normal against a light near the viewer; color runs blue -> red, N -> C.
-  var HUE_BINS = 20, SHADES = 5, DEPTHS = 6;
+  var SHADES = PROTEIN_LIGHTS.length, DEPTHS = 6;
   // Which assembly is under the cursor (nearest residue within a few angstroms)
   ParticleText.prototype.findHover = function (mx, my) {
     if (!pointer.active || pointer.type !== "mouse" || mx < 0 || my < 0 || mx > this.w || my > this.h) return -1;
@@ -636,15 +752,13 @@
       }
     }, this);
 
-    var lights = [28, 37, 46, 54, 62];
-    var sat = 66;
     // Hovering a protein fades the others back
     var dimAlpha = 1 - 0.75 * (this.hoverDim || 0);
     var keys = Object.keys(buckets).sort(function (a, b) { return (+a.split("|")[0]) - (+b.split("|")[0]); });
     keys.forEach(function (key) {
-      var parts = key.split("|"), hue = 240 - (+parts[1] / (HUE_BINS - 1)) * 240;
+      var parts = key.split("|");
       ctx.globalAlpha = parts[3] === "1" ? dimAlpha : 1;
-      ctx.fillStyle = "hsl(" + hue.toFixed(0) + "," + sat + "%," + lights[+parts[2]] + "%)";
+      ctx.fillStyle = proteinColor(+parts[1], +parts[2], 1);
       ctx.fill(buckets[key]);
     });
     ctx.globalAlpha = 1;
@@ -752,6 +866,7 @@
   window.addEventListener("resize", function () {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(function () {
+      drawFlowLines();
       fields.forEach(function (f) { f.intro = false; f.matchSize = 0; f.matchStep = 0; f.build(); });
       matchSizes();
       if (reduceMotion) fields.forEach(function (f) { f.frame(0); });
@@ -771,7 +886,7 @@
   });
 
   /* ------------------------------------------------------------------------
-     Work list: an image preview trails the cursor with a little lag and tilt
+     Image preview: follows the cursor while staying inside the viewport
   ------------------------------------------------------------------------ */
   var preview = document.querySelector(".preview");
   var rows = document.querySelectorAll("[data-preview]");
@@ -779,9 +894,11 @@
     var img = preview.querySelector("img");
     var pos = { x: 0, y: 0 }, running = false, shown = false;
     rows.forEach(function (row) {
-      row.addEventListener("mouseenter", function () {
+      row.addEventListener("mouseenter", function (event) {
         img.src = row.dataset.preview;
-        if (!shown) { pos.x = pointer.x; pos.y = pointer.y; }
+        if (!shown) { pos.x = event.clientX; pos.y = event.clientY; }
+        pointer.x = event.clientX;
+        pointer.y = event.clientY;
         shown = true;
         preview.classList.add("show");
         if (!running) { running = true; requestAnimationFrame(follow); }
@@ -792,18 +909,22 @@
       });
     });
     var follow = function () {
-      var px = pos.x;
-      pos.x += (pointer.x - pos.x) * 0.14;
-      pos.y += (pointer.y - pos.y) * 0.14;
-      var tilt = Math.max(-12, Math.min(12, (pos.x - px) * 0.5));
-      var pw = preview.offsetWidth, ph = preview.offsetHeight;
-      preview.style.transform =
-        "translate(" + (pos.x + 28) + "px," + (pos.y - ph / 2) + "px) rotate(" + tilt + "deg)";
-      if (pos.x + 28 + pw > window.innerWidth) {
-        preview.style.transform =
-          "translate(" + (pos.x - pw - 28) + "px," + (pos.y - ph / 2) + "px) rotate(" + tilt + "deg)";
-      }
-      if (shown || Math.abs(pointer.x - pos.x) > 0.5) requestAnimationFrame(follow);
+      var lag = reduceMotion ? 1 : 0.14;
+      var moveX = (pointer.x - pos.x) * lag;
+      pos.x += moveX;
+      pos.y += (pointer.y - pos.y) * lag;
+
+      var edge = 18, gap = 28;
+      var width = preview.offsetWidth, height = preview.offsetHeight;
+      var right = window.innerWidth - width - edge;
+      var bottom = window.innerHeight - height - edge;
+      var left = pos.x + gap <= right ? pos.x + gap : pos.x - width - gap;
+      var x = Math.max(edge, Math.min(right, left));
+      var y = Math.max(edge, Math.min(bottom, pos.y - height / 2));
+      var tilt = reduceMotion ? 0 : Math.max(-4, Math.min(4, moveX * 0.5));
+      preview.style.transform = "translate(" + x + "px," + y + "px) rotate(" + tilt + "deg)";
+
+      if (shown) requestAnimationFrame(follow);
       else running = false;
     };
   }

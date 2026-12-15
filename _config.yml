@@ -24,11 +24,10 @@ studying: CS and Bio Minor at Caltech
 photo: headshot.png                               # e.g. ari.jpg — leave empty for a placeholder
 full_name: Arimitsu (Ari) Horikawa-Strakovsky
 
-# The "About" section. Markdown works: *italics* are orange; add {:.pulse} right after
-# (*like this*{:.pulse}) to use the second highlight color (teal) instead.
+# The "About" section uses the site accent for *italics* in Markdown.
 about: >-
-  Hi I'm Ari. I'm a researcher and *SURF Fellow*{:.pulse} at Caltech's Anima AI + Science Lab focusing on
-  applying *AI to quantum chemistry*. Previously, I was a *Research Analyst I*{:.pulse} at the University
+  Hi I'm Ari. I'm a researcher and *SURF Fellow* at Caltech's Anima AI + Science Lab focusing on
+  applying *AI to quantum chemistry*. Previously, I was a *Research Analyst I* at the University
   of Kentucky ICU Recovery Clinic, where I built AI-powered tools and GUIs to accelerate clinicians' 
   analysis of *musculoskeletal ultrasound images*.
 
